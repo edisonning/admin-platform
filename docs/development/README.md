@@ -44,7 +44,7 @@
 
 **Batch 6 第一批（审计 02、08）已由用户验收通过。** 全局异常日志保留 ERROR、TraceId 和异常分类，不输出异常消息或原始堆栈；MVC 4xx 按状态映射业务码（含 40501、41501）。`bash scripts/verify-all.sh --local` 连续两轮通过：后端 68 项（原 61 + 新增 7）、前端门禁、43 项单测、构建、5 项 E2E。共享契约和生成物未变。
 
-Batch 0–5 均已由用户本地验收通过。已确认 [sessionStorage 与同域 Nginx 代理](../adr/0006-browser-session-and-proxy.md)。CI 采用 GitHub Actions，目标 `main`，检查名 `verify-all`。Docker 引擎不可用，默认容器流程和远端 CI 未实跑，分支保护未启用。见 [Batch 5 验收与复现](batch-5.md)。以用户最新明确的验收消息为准，不把工具日志、旧的后台任务通知或本地绿色测试当成用户确认。
+Batch 0–5 均已由用户本地验收通过。已确认 [sessionStorage 与同域 Nginx 代理](../adr/0006-browser-session-and-proxy.md)。CI 采用 GitHub Actions，目标 `main`，检查名 `verify-all`。初始提交 `a4dd426` 已通过 [远端 Docker 全栈验收](https://github.com/edisonning/admin-platform/actions/runs/50963664158)，`main` 已设保护规则；该次是 push，不验证 PR 自动合并。后续变更遵循 [AI 日常开发流程](github-ci.md#ai-日常开发流程)。见 [Batch 5 验收与复现](batch-5.md)。以用户最新明确的验收消息为准，不把工具日志、旧的后台任务通知或本地绿色测试当成用户确认。
 
 ## 切换会话
 
