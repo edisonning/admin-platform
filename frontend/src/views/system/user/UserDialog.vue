@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, ref, type FormHTMLAttributes } from 'vue'
+import { ElButton } from 'element-plus/es/components/button/index'
+import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
+import { ElDialog } from 'element-plus/es/components/dialog/index'
+import { ElForm, ElFormItem } from 'element-plus/es/components/form/index'
+import { ElInput } from 'element-plus/es/components/input/index'
 import { userApi } from '@/api/system/user'
 import { useSessionStore } from '@/stores/session'
 import { failure, type UserAction } from './users'
@@ -7,7 +12,6 @@ import { failure, type UserAction } from './users'
 const { action } = defineProps<{ action: UserAction }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const session = useSessionStore()
-const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const isSelf = computed(() => action.kind !== 'add' && action.user.id === session.user?.id)
 const isEditor = action.kind === 'edit' || action.kind === 'add'
 const canAssign = computed(() => isEditor && session.can('system:user:query') && session.user?.roles.includes('admin'))
@@ -25,6 +29,9 @@ const password = ref('')
 const detail = ref<Awaited<ReturnType<typeof userApi.detail>>>()
 const roles = ref<Awaited<ReturnType<typeof userApi.roleOptions>>>([])
 const selected = ref<string[]>([])
+function selectRoles(ids: (string | number)[]) {
+  if (ids.every(id => typeof id === 'string')) selected.value = ids
+}
 const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
@@ -50,10 +57,7 @@ async function initialize() {
     loading.value = false
   }
 }
-onMounted(() => {
-  dialog.value?.showModal()
-  void initialize()
-})
+onMounted(initialize)
 
 function validate() {
   if (action.kind === 'add') {
@@ -95,33 +99,46 @@ async function submit() {
     saving.value = false
   }
 }
+const formAttrs = {
+  novalidate: true,
+  onSubmit(event: Event) {
+    event.preventDefault()
+    void submit()
+  },
+} satisfies FormHTMLAttributes
+
 function cancel() {
   if (!saving.value) emit('close')
 }
 </script>
 
 <template>
-  <dialog ref="dialog" role="dialog" aria-labelledby="dialog-title" @cancel.prevent="cancel">
-    <form @submit.prevent="submit">
-      <h2 id="dialog-title">{{ title }}</h2>
+  <ElDialog :model-value="true" :title="title" width="min(460px, calc(100vw - 32px))" align-center
+            :append-to-body="false" :show-close="false" :close-on-click-modal="false" :before-close="cancel">
+    <ElForm label-position="top" v-bind="formAttrs">
       <p v-if="!allowed" role="alert">无权执行此操作</p>
       <p v-else-if="loading" role="status">正在加载…</p>
-      <p v-else-if="loadError" role="alert">{{ loadError }} <button type="button" @click="initialize">重试</button></p>
+      <p v-else-if="loadError" role="alert">{{ loadError }} <ElButton @click="initialize">重试</ElButton></p>
       <template v-else-if="isEditor">
-        <label v-if="action.kind === 'add'">用户名<input v-model="username" name="username" autocomplete="off" placeholder="请输入用户名"></label>
-        <label v-else>用户名<input :value="detail?.username" readonly></label>
-        <label>昵称<input v-model="nickname" name="nickname" autocomplete="off" placeholder="请输入昵称"></label>
-        <template v-if="action.kind === 'add'">
-          <label>密码<input v-model="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-hint"></label>
+        <ElFormItem label="用户名">
+          <ElInput v-if="action.kind === 'add'" v-model="username" name="username" autocomplete="off" placeholder="请输入用户名" />
+          <ElInput v-else :model-value="detail?.username" readonly />
+        </ElFormItem>
+        <ElFormItem label="昵称">
+          <ElInput v-model="nickname" name="nickname" autocomplete="off" placeholder="请输入昵称" />
+        </ElFormItem>
+        <ElFormItem v-if="action.kind === 'add'" label="密码">
+          <ElInput v-model="password" name="password" type="password" autocomplete="new-password" aria-describedby="password-hint" />
           <small id="password-hint">12–72 个 UTF-8 字节</small>
-        </template>
-        <fieldset v-if="canAssign">
-          <legend>角色</legend>
-          <label v-for="role in roles" :key="role.id">
-            <input v-model="selected" type="checkbox" :value="role.id" :disabled="isSelf && role.code === 'admin'">{{ role.name }}
-          </label>
-          <span v-if="!roles.length">暂无可分配角色</span>
-        </fieldset>
+        </ElFormItem>
+        <ElFormItem v-if="canAssign" label="角色">
+          <ElCheckboxGroup v-if="roles.length" :model-value="selected" @update:model-value="selectRoles">
+            <ElCheckbox v-for="role in roles" :key="role.id" :value="role.id" :disabled="isSelf && role.code === 'admin'">
+              {{ role.name }}
+            </ElCheckbox>
+          </ElCheckboxGroup>
+          <span v-else>暂无可分配角色</span>
+        </ElFormItem>
       </template>
       <dl v-else-if="action.kind === 'query' && detail">
         <dt>用户名</dt><dd>{{ detail.username }}</dd>
@@ -137,35 +154,23 @@ function cancel() {
       </div>
       <div v-if="error" role="alert">{{ error }}</div>
       <footer>
-        <button type="button" :disabled="saving" @click="cancel">{{ action.kind === 'query' ? '关闭' : '取消' }}</button>
-        <button v-if="allowed && action.kind !== 'query' && !loadError" class="primary" :class="{ destructive: action.kind === 'delete' }"
-                :disabled="loading || saving">{{ isEditor ? '保存' : '确认' }}</button>
+        <ElButton :disabled="saving" @click="cancel">{{ action.kind === 'query' ? '关闭' : '取消' }}</ElButton>
+        <ElButton v-if="allowed && action.kind !== 'query' && !loadError" native-type="submit"
+                  :type="action.kind === 'delete' ? 'danger' : 'primary'" :disabled="loading || saving">
+          {{ isEditor ? '保存' : '确认' }}
+        </ElButton>
       </footer>
-    </form>
-  </dialog>
+    </ElForm>
+  </ElDialog>
 </template>
 
 <style scoped>
-dialog {
-  width: min(460px, calc(100vw - 32px)); padding: 0; color: inherit; border: 0; border-radius: 18px;
-  max-height: calc(100svh - 40px); box-shadow: 0 18px 72px #102b4040; overflow-wrap: anywhere;
-}
-dialog::backdrop { background: #0a233e61; backdrop-filter: blur(2px); }
-form { display: grid; gap: 19px; padding: 26px; }
-h2 { margin: 0 0 4px; font-size: 20px; }
-label { display: grid; gap: 8px; }
-input { min-width: 0; accent-color: var(--brand); }
-dialog form input[readonly] { background: #f5f8fa; color: var(--muted); }
-small { margin-top: -13px; color: var(--muted); }
-fieldset { display: flex; flex-wrap: wrap; gap: 12px 22px; margin: 0; border: 0; padding: 0; min-width: 0; }
-legend { padding: 0; margin-bottom: 10px; }
-fieldset label { display: flex; align-items: center; cursor: pointer; }
-input[type=checkbox] { margin: 0; width: 16px; height: 16px; }
+form { overflow-wrap: anywhere; --muted: var(--el-text-color-regular); }
+small { color: var(--muted); }
 p { margin: 8px 0 0; color: var(--muted); }
 [role=alert] { background: #fff3f3; padding: 10px 12px; border-radius: 8px; color: #ac3439; }
 dl { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 18px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; }
-footer { display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); padding-top: 18px; margin-top: 6px; }
-.destructive { --brand: #b73b40; --el-color-primary-dark-2: #97282c; }
+footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--el-border-color-lighter); padding-top: 18px; margin-top: 20px; }
 </style>

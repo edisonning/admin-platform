@@ -9,6 +9,7 @@
     "npm": "^11.21.3"
   },
   "scripts": {
+    "postinstall": "node scripts/element-plus-types.mjs",
     "dev": "vite --mode dev",
     "build": "vite build --mode prod",
     "api:generate": "node scripts/contract.mjs generate",

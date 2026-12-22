@@ -91,6 +91,39 @@ async function mountLogin() {
   return { root, router, session, target, requests, take, ...loginForm(), fill, submitLogin, signIn }
 }
 
+it('收起侧栏仍能定位已授权菜单，展开后保留原页面和深链', async () => {
+  const { signIn, root, router, target, requests } = await mountLogin()
+  await signIn()
+  const toggle = root.querySelector<HTMLButtonElement>('button[aria-label="收起侧栏"]')
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+  const page = root.querySelector('main h1')
+  expect(page?.textContent).toBe('用户管理')
+  toggle?.click()
+  await nextTick()
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+  expect(root.querySelector('nav a[aria-current="page"]')?.getAttribute('aria-label')).toBe('乙的菜单')
+  expect(root.querySelector('[aria-label="面包屑"]')?.textContent).toContain('乙的菜单')
+  toggle?.click()
+  await nextTick()
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+  expect(root.querySelector('main h1')).toBe(page)
+  expect(router.currentRoute.value.fullPath).toBe(target)
+  expect(requests).toHaveLength(0)
+})
+
+it('窄屏导航默认关闭，可用 Escape 收起并返回开关', async () => {
+  const { signIn, root } = await mountLogin()
+  await signIn()
+  const toggle = root.querySelector<HTMLButtonElement>('button[aria-label="切换导航"]')
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+  toggle?.click()
+  await nextTick()
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+  root.querySelector('nav a')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await nextTick()
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+})
+
 it('登录超时明确提示结果未知，保留表单且不自动重放', async () => {
   const { root, session, submitLogin, requests, submit } = await mountLogin()
   submitLogin('beta').ontimeout?.()
@@ -213,6 +246,26 @@ it('未经认证的深链只显示登录表单，手动检查才发送健康请�
   take('/api/v1/health').respond({ status: 'UP' })
   await vi.waitFor(() => expect(root.textContent).toContain('服务连接正常'))
   expect(requests).toHaveLength(0)
+})
+
+it('Element Plus 登录表单保留自动填充和必填语义，提交期间禁用两个输入框', async () => {
+  const { root, username, password, submitLogin } = await mountLogin()
+  const fields = root.querySelectorAll('form.el-form[novalidate] .el-form-item .el-input input')
+  expect(fields).toHaveLength(2)
+  expect(fields[0]).toBe(username)
+  expect(fields[1]).toBe(password)
+  expect(username.autocomplete).toBe('username')
+  expect(password.autocomplete).toBe('current-password')
+  expect(password.name).toBe('password')
+  expect(username.required).toBe(true)
+  expect(password.required).toBe(true)
+  const login = submitLogin('beta')
+  await nextTick()
+  expect(username.disabled).toBe(true)
+  expect(password.disabled).toBe(true)
+  login.respond(null, 401, 40102)
+  await vi.waitFor(() => expect(username.disabled).toBe(false))
+  expect(password.disabled).toBe(false)
 })
 
 it('用户名或密码为空白或超长时提示并阻止提交', async () => {

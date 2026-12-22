@@ -1,6 +1,8 @@
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, type App } from 'vue'
+import { ElConfigProvider } from 'element-plus/es/components/config-provider/index'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { useSessionStore } from '@/stores/session'
 import { configureRequest } from '@/utils/request'
 import Users from '@/views/system/user/index.vue'
@@ -35,16 +37,11 @@ const root = document.createElement('div')
 let app: App
 beforeEach(() => {
   vi.stubGlobal('XMLHttpRequest', Transport)
-  // jsdom does not yet implement modal dialogs.
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
-    configurable: true, value(this: HTMLDialogElement) { this.open = true },
-  })
   configureRequest({ getToken: () => 'token', notify: vi.fn(), onUnauthorized: vi.fn() })
 })
 afterEach(() => {
   app.unmount()
   root.remove()
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
   vi.unstubAllGlobals()
   expect(pending.splice(0)).toHaveLength(0)
 })
@@ -52,7 +49,7 @@ function mount(actions = ['list', 'query', 'add', 'edit', 'status', 'delete'], a
   const pinia = createPinia()
   const session = useSessionStore(pinia)
   session.user = { ...me, roles: admin ? ['admin'] : [], permissions: actions.map(a => `system:user:${a}`) }
-  app = createApp(Users).use(pinia)
+  app = createApp({ render: () => h(ElConfigProvider, { locale: zhCn }, () => h(Users)) }).use(pinia)
   document.body.append(root)
   app.mount(root)
   return session
@@ -66,7 +63,7 @@ function take(method = 'GET', suffix = '') {
   return req
 }
 function button(name: string, scope = '') {
-  return [...root.querySelectorAll<HTMLButtonElement>(`${scope} button`)].find(b => b.textContent?.trim() === name)
+  return [...root.querySelectorAll<HTMLButtonElement>(`${scope} button`)].find(b => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)
 }
 async function click(name: string, scope = '') {
   const target = button(name, scope)
@@ -78,14 +75,38 @@ function fill(name: string, value: string) {
   const input = root.querySelector<HTMLInputElement>(`[name="${name}"]`)
   if (!input) throw new Error(`Missing ${name}`)
   input.value = value
-  input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input'))
+  input.dispatchEvent(new Event('input'))
+}
+async function choose(label: string, text: string) {
+  const combo = root.querySelector<HTMLInputElement>(`[role=combobox][aria-label="${label}"]`)
+  if (!combo) throw new Error(`Missing ${label}`)
+  combo.click()
+  await nextTick()
+  const listbox = document.getElementById(combo.getAttribute('aria-controls') ?? '')
+  const option = [...listbox?.querySelectorAll<HTMLElement>('[role=option]') ?? []]
+    .find(element => element.textContent?.trim() === text)
+  if (!option) throw new Error(`Missing ${label} option ${text}`)
+  option.click()
+  await nextTick()
 }
 const last = 'tbody tr:last-child'
+
+it('筛选区和用户列表分别命名，列表操作不提交查询表单', async () => {
+  mount()
+  await take().respond(page)
+  const filters = root.querySelector('form[aria-label="筛选用户"]')
+  expect(filters?.querySelector('[name=filter]')).toBeInstanceOf(HTMLInputElement)
+  expect(filters?.querySelector('[role=combobox][aria-label="状态"]')).toBeInstanceOf(HTMLInputElement)
+  expect(root.querySelector('[aria-label="用户列表"] tbody tr')).not.toBeNull()
+  expect(button('新增用户')?.form).toBeNull()
+  expect(button('下一页')?.form).toBeNull()
+})
 
 it('无列表权限不发请求，新增独立授权；无 query 不读详情或角色', async () => {
   const session = mount(['add', 'edit'])
   expect(root.querySelector('h1')?.textContent).toBe('用户管理')
   await click('新增用户')
+  expect(root.querySelector('.el-dialog[role=dialog], [role=dialog] .el-dialog')).not.toBeNull()
   expect(root.querySelector('fieldset')).toBeNull()
   await click('取消')
   session.user?.permissions.push('system:user:list')
@@ -98,7 +119,7 @@ it('筛选、重置、切换每页条数回首页，丢弃过期响应并可重�
   mount()
   const slow = take()
   fill('filter', 'alpha')
-  fill('enabled', 'false')
+  await choose('状态', '停用')
   await click('查询')
   const req = take()
   expect(Object.fromEntries(new URL(req.url, location.origin).searchParams)).toEqual({ username: 'alpha', enabled: 'false', pageNum: '1', pageSize: '20' })
@@ -115,7 +136,7 @@ it('筛选、重置、切换每页条数回首页，丢弃过期响应并可重�
   await take().respond({ ...page, total: '21' })
   await click('下一页')
   expect(take().url).toContain('pageNum=2')
-  fill('size', '10')
+  await choose('每页条数', '10 条/页')
   await nextTick()
   expect(Object.fromEntries(new URL(take().url, location.origin).searchParams)).toEqual({ pageNum: '1', pageSize: '10' })
 })
@@ -154,7 +175,7 @@ it('按 UTF-8 校验新增，避免重复提交；错误保留输入并为下次
   fill('password', '好'.repeat(24))
   await click('保存')
   await take('POST').respond('55')
-  expect(root.querySelector('dialog')).toBeNull()
+  expect(root.querySelector('[role=dialog]')).toBeNull()
   await take().respond(page)
 })
 
@@ -163,7 +184,7 @@ it('非 admin 编辑只提交昵称；查看详情不请求角色且不显示密
   await take().respond(page)
   await click('详情', last)
   await take('GET', `/${other.id}`).respond({ ...other, roleIds: ['11'] })
-  expect(root.querySelector('dialog')?.textContent).not.toContain('密码')
+  expect(root.querySelector('[role=dialog]')?.textContent).not.toContain('密码')
   await click('关闭')
   await click('编辑', last)
   await take('GET', `/${other.id}`).respond({ ...other, roleIds: ['11'] })
@@ -183,7 +204,7 @@ it('管理员不能自锁；编辑默认保留角色，只有明确取消全部�
     await click('编辑', row === me ? 'tbody tr:first-child' : last)
     await take('GET', `/${row.id}`).respond({ ...row, roleIds: ['11'] })
     await take('GET', '/role-options').respond(roles)
-    const admin = root.querySelector<HTMLInputElement>('dialog input[type=checkbox]')
+    const admin = root.querySelector<HTMLInputElement>('[role=dialog] input[type=checkbox]')
     expect(admin?.checked).toBe(true)
     expect(admin?.disabled).toBe(row === me)
     admin?.click()
@@ -230,7 +251,7 @@ it('关闭加载中的编辑，迟到响应不污染新增；角色多选只提�
   await oldRecord.respond({ ...other, roleIds: ['11'] })
   await oldOptions.respond([])
   expect(root.querySelector<HTMLInputElement>('[name=nickname]')?.value).toBe('')
-  const checkboxes = root.querySelectorAll<HTMLInputElement>('dialog input[type=checkbox]')
+  const checkboxes = root.querySelectorAll<HTMLInputElement>('[role=dialog] input[type=checkbox]')
   expect(checkboxes.length).toBe(2)
   for (const checkbox of checkboxes) {
     expect(checkbox.checked).toBe(false)
@@ -253,10 +274,10 @@ it('关闭加载中的编辑，迟到响应不污染新增；角色多选只提�
 it('状态只在确认查询后生效，重置保留条数；总数缩小时回退最后一页', async () => {
   mount()
   await take().respond(page)
-  fill('size', '10')
+  await choose('每页条数', '10 条/页')
   await take().respond({ ...page, pageSize: 10, total: '9007199254740993' })
   expect(root.textContent).toContain('9007199254740993')
-  fill('enabled', 'true')
+  await choose('状态', '启用')
   await nextTick()
   expect(pending).toHaveLength(0)
   await click('下一页')
