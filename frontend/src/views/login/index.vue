@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, type FormHTMLAttributes, type InputHTMLAttributes } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElButton } from 'element-plus/es/components/button/index'
+import { ElForm, ElFormItem } from 'element-plus/es/components/form/index'
+import { ElInput } from 'element-plus/es/components/input/index'
 import { authApi } from '@/api/auth'
 import { useSessionStore } from '@/stores/session'
 import { checkHealth } from '@/api/health'
@@ -55,6 +57,15 @@ async function login() {
   }
 }
 
+const formAttrs = {
+  novalidate: true,
+  onSubmit(event: Event) {
+    event.preventDefault()
+    void login()
+  },
+} satisfies FormHTMLAttributes
+const inputAttrs = { required: true } satisfies InputHTMLAttributes
+
 const checking = ref(false)
 const online = ref<boolean | null>(null)
 async function probe() {
@@ -80,16 +91,18 @@ async function probe() {
       <div class="access">
         <span class="eyebrow">管理平台</span>
         <h1>管理员登录</h1>
-        <form novalidate @submit.prevent="login">
-          <label for="username">用户名</label>
-          <input id="username" v-model="username" name="username" autocomplete="username"
-            placeholder="请输入用户名" required :disabled="busy">
-          <label for="password">密码</label>
-          <input id="password" v-model="password" type="password" name="password" autocomplete="current-password"
-            placeholder="请输入密码" required :disabled="busy">
+        <ElForm label-position="top" size="large" v-bind="formAttrs" :disabled="busy">
+          <ElFormItem label="用户名" for="username">
+            <ElInput id="username" v-model="username" name="username" autocomplete="username"
+              placeholder="请输入用户名" v-bind="inputAttrs" />
+          </ElFormItem>
+          <ElFormItem label="密码" for="password">
+            <ElInput id="password" v-model="password" type="password" name="password" autocomplete="current-password"
+              placeholder="请输入密码" v-bind="inputAttrs" />
+          </ElFormItem>
           <div v-if="error" role="alert" class="offline">{{ error }}</div>
-          <ElButton type="primary" native-type="submit" size="large" :loading="busy" :disabled="busy">登录</ElButton>
-        </form>
+          <ElButton type="primary" native-type="submit" :loading="busy">登录</ElButton>
+        </ElForm>
         <ElButton class="probe" text :loading="checking" @click="probe">
           {{ checking ? '正在检查' : '检查服务连接' }}
         </ElButton>
@@ -103,24 +116,17 @@ async function probe() {
 
 <style scoped>
 .access { min-width: 0; padding-top: 48px; }
-form { display: grid; gap: 8px; margin: 24px 0 12px; }
-label { font-size: 14px; font-weight: 600; }
-input {
-  width: 100%;
-  min-width: 0;
-  height: 46px;
-  padding: 0 14px;
-  border: 1px solid #c9d7de;
+form { margin: 24px 0 12px; }
+form :deep(.el-form-item__label) { color: inherit; font-weight: 600; }
+form :deep(.el-input__wrapper) {
+  min-height: 46px;
   border-radius: 10px;
-  background: #fbfdfe;
-  color: inherit;
-  font: inherit;
+  background: #fbfdff;
 }
-input:focus { outline: 3px solid #08776f20; border-color: var(--el-color-primary); }
-input + label { margin-top: 10px; }
-[role="alert"] { font-size: 14px; overflow-wrap: anywhere; }
-form .el-button { margin-top: 16px; }
-.access .probe { color: #546a77; font-size: 14px; min-height: 36px; }
+form :deep(.el-input__wrapper.is-focus) { outline: 3px solid var(--el-color-primary-light-8); }
+[role="alert"] { margin-bottom: 16px; font-size: 14px; overflow-wrap: anywhere; }
+form .el-button { margin-top: 6px; font-weight: 600; }
+.access .probe { color: #52647b; font-size: 14px; min-height: 36px; }
 .status { min-height: 28px; padding-top: 4px; text-align: center; }
 @media (max-width: 720px) {
   .access { padding: 28px 24px 12px; }

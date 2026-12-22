@@ -142,16 +142,42 @@ function lintCases() {
   fixture('api/reverse.ts', [["import '@/stores/session'", boundary]])
   fixture('components/PrivatePanel.vue', [["import '@/views/system/user/index.vue'", boundary]], true)
   put('src/components/LazyPanel.vue', `<template>
-  <button @click="import('@/views/login/index.vue')">Load</button>
+  <ElButton @click="import('@/views/login/index.vue')">Load</ElButton>
   <div :title="String(import('../views/system/user/index.vue'))" />
 </template>`)
   for (const line of [2, 3]) {
     expected.push({ path: 'components/LazyPanel.vue', line, rule: 'vue/no-restricted-syntax' })
   }
   put('src/views/system/user/LocalLoader.vue', `<script setup lang="ts">
+import { ElButton } from 'element-plus/es/components/button/index'
 const load = () => import('./components/LocalWidget.vue')
 </script>
-<template><button @click="load">Load</button></template>`)
+<template><section><ElButton @click="load">Load</ElButton></section></template>`)
+  const controls = [
+    ['<form></form>', 'ElForm'],
+    ['<input type="text">', 'ElInput'],
+    ['<textarea></textarea>', 'ElInput'],
+    ['<select></select>', 'ElSelect'],
+    ['<button>Save</button>', 'ElButton'],
+    ['<table></table>', 'ElTable'],
+    ['<dialog></dialog>', 'ElDialog'],
+  ]
+  const panels = ['views/login/LoginPanel.vue', 'views/system/user/components/EditPanel.vue', 'components/SharedPanel.vue']
+  for (const path of panels) {
+    put(`src/${path}`, ['<template><section>', ...controls.map(([tag]) => tag), '</section></template>'].join('\n'))
+  }
+  put('src/layouts/SidebarToggle.vue', '<template><nav><button>Toggle</button></nav></template>')
+  put('src/views/login/SuppressedPanel.vue', `<template>
+  <!-- eslint-disable vue/no-restricted-html-elements -->
+  <input>
+  <!-- eslint-disable-next-line -->
+  <button @click="import('@/views/login/index.vue')">Load</button>
+  <select></select> <!-- eslint-disable-line -->
+</template>`)
+  for (const line of [3, 5, 6]) {
+    expected.push({ path: 'views/login/SuppressedPanel.vue', line, rule: 'vue/no-restricted-html-elements' })
+  }
+  expected.push({ path: 'views/login/SuppressedPanel.vue', line: 5, rule: 'vue/no-restricted-syntax' })
   put('src/views/system/user/hooks/private.ts', 'export const secret = true')
   put('src/views/system/user/components/LocalWidget.vue', '<template><div /></template>')
   fixture('views/other/OtherView.vue', [
@@ -171,6 +197,21 @@ const load = () => import('./components/LocalWidget.vue')
     assert.ok(issues.some(issue => issue.line === line && issue.ruleId === rule && issue.severity === 2),
       `${path}:${line} missing ${rule}: ${JSON.stringify(issues.filter(issue => issue.line === line))}`)
   }
+  assert.deepEqual(messages.get('layouts/SidebarToggle.vue'), [], 'Layout navigation must remain legal')
+  const directives = messages.get('views/login/SuppressedPanel.vue').filter(issue => issue.ruleId === 'vue/comment-directive')
+  assert.equal(directives.length, 3, 'Reject block, next-line and same-line Vue template exemptions')
+  for (const path of panels) {
+    const issues = messages.get(path)
+    assert.equal(issues?.length, controls.length, `${path}: expected one error per native control`)
+    controls.forEach(([, replacement], i) => {
+      const issue = issues[i]
+      assert.equal(issue.line, i + 2, path)
+      assert.equal(issue.severity, 2, path)
+      assert.equal(issue.ruleId, 'vue/no-restricted-html-elements', path)
+      assert.ok(issue.message.includes(replacement), `${path}:${issue.line} should suggest ${replacement}`)
+    })
+  }
+  console.log(`✓ Vue: ${controls.length} native controls rejected in ${panels.length} scopes; Element Plus and layout allowed`)
   assert.ok(messages.get('utils/escape.ts').some(issue => issue.line === 2 && /noInlineConfig/.test(issue.message)))
   console.log(`✓ ESLint: ${expected.length} typed, transport, layer and cycle cases + inline config ban`)
 }

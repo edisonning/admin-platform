@@ -98,10 +98,36 @@ export default defineConfig(
     files: ['**/*.vue'],
     extends: [vue.configs['flat/essential']],
     languageOptions: { parser: vueParser },
+    // Vue applies HTML comment directives after ESLint's noInlineConfig check.
+    // Keep lint errors and report disable markers instead of applying them.
+    processor: {
+      ...vue.processors.vue,
+      postprocess(blocks) {
+        return blocks.flat().flatMap(issue => {
+          if (issue.ruleId !== 'vue/comment-directive') return [issue]
+          if (!issue.messageId.startsWith('disable')) return []
+          return [{ ...issue, column: Math.max(1, issue.column), message: 'Vue 模板不允许使用 eslint-disable 行内豁免。' }]
+        })
+      },
+    },
     rules: {
       'vue/no-restricted-syntax': [
         ...transportRules()['no-restricted-syntax'],
         { selector: 'ImportExpression', message: 'Move dynamic imports to a TypeScript script block for dependency checks.' },
+      ],
+    },
+  },
+  {
+    files: ['src/{views,components}/**/*.vue'],
+    rules: {
+      'vue/no-restricted-html-elements': ['error',
+        { element: 'form', message: '业务表单使用 ElForm 和 ElFormItem。' },
+        { element: 'input', message: '按输入类型使用 ElInput、ElInputNumber、ElCheckbox 等 Element Plus 控件。' },
+        { element: 'textarea', message: '多行文本使用 ElInput type="textarea"。' },
+        { element: 'select', message: '下拉选择使用 ElSelect 和 ElOption。' },
+        { element: 'button', message: '业务按钮使用 ElButton。' },
+        { element: 'table', message: '数据表格使用 ElTable 和 ElTableColumn。' },
+        { element: 'dialog', message: '业务弹窗使用 ElDialog。' },
       ],
     },
   },

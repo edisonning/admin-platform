@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { userApi, type UserQuery } from '@/api/system/user'
+import { computed, ref, watch, type FormHTMLAttributes } from 'vue'
+import { ElButton } from 'element-plus/es/components/button/index'
+import { ElForm, ElFormItem } from 'element-plus/es/components/form/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElPagination } from 'element-plus/es/components/pagination/index'
+import { ElOption, ElSelect } from 'element-plus/es/components/select/index'
+import { ElTable, ElTableColumn as TableColumn } from 'element-plus/es/components/table/index'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import { userApi, type User, type UserQuery } from '@/api/system/user'
 import { useSessionStore } from '@/stores/session'
 import UserDialog from './UserDialog.vue'
 import { failure, type UserAction } from './users'
 
 defineOptions({ name: 'SystemUserPage' })
 
+const ElTableColumn = TableColumn<User>
 const session = useSessionStore()
 const canList = computed(() => session.can('system:user:list'))
 const canQuery = computed(() => session.can('system:user:query'))
 const action = ref<UserAction>()
 const username = ref('')
-const enabled = ref('')
+const enabled = ref<boolean | 'all'>('all')
 let filters: UserQuery = {}
 const pageNum = ref(1)
 const pageSize = ref(20)
@@ -25,7 +33,7 @@ function pages(total: string) {
   const size = BigInt(pageSize.value)
   return (BigInt(total) + size - 1n) / size || 1n
 }
-const pageCount = computed(() => pages(page.value?.total ?? '0'))
+const pageCount = computed(() => Number(pages(page.value?.total ?? '0')))
 
 async function load(num: number) {
   if (!canList.value) return
@@ -47,12 +55,20 @@ async function load(num: number) {
 }
 
 function search() {
-  filters = { username: username.value || undefined, enabled: enabled.value === '' ? undefined : enabled.value === 'true' }
+  filters = { username: username.value || undefined, enabled: enabled.value === 'all' ? undefined : enabled.value }
   void load(1)
 }
+const filterAttrs = {
+  'aria-label': '筛选用户',
+  onSubmit(event: Event) {
+    event.preventDefault()
+    search()
+  },
+} satisfies FormHTMLAttributes
+
 function reset() {
   username.value = ''
-  enabled.value = ''
+  enabled.value = 'all'
   search()
 }
 function refresh() {
@@ -71,107 +87,119 @@ watch([canList, () => session.user?.id], () => {
 
 <template>
   <section class="users">
-    <header>
-      <h1>用户管理</h1>
-      <button v-if="session.can('system:user:add')" class="primary add" @click="action = { kind: 'add' }">
-        <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" /></svg>新增用户
-      </button>
-    </header>
-    <div v-if="canList" class="panel">
-      <form @submit.prevent="search">
-        <label>用户名<input v-model="username" name="filter" placeholder="请输入用户名" maxlength="64"></label>
-        <label>状态<select v-model="enabled" aria-label="状态" name="enabled">
-          <option value="">全部</option><option value="true">启用</option><option value="false">停用</option>
-        </select></label>
-        <button class="primary">查询</button>
-        <button type="button" @click="reset">重置</button>
-      </form>
-      <div class="scroll" :aria-busy="loading">
-        <table>
-          <thead><tr><th>用户名</th><th>昵称</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody v-if="!loading && !error && page?.records.length">
-            <tr v-for="user in page.records" :key="user.id">
-              <td><strong>{{ user.username }}</strong><small v-if="user.id === session.user?.id" aria-hidden="true">本人</small></td>
-              <td>{{ user.nickname }}</td>
-              <td><span class="badge" :class="{ active: user.enabled }">{{ user.enabled ? '启用' : '停用' }}</span></td>
-              <td><div class="actions">
-                <button v-if="canQuery" @click="action = { kind: 'query', user }">详情</button>
-                <button v-if="canQuery && session.can('system:user:edit')" @click="action = { kind: 'edit', user }">编辑</button>
-                <button v-if="session.can('system:user:status')" :disabled="user.enabled && user.id === session.user?.id"
-                        @click="action = { kind: 'status', user }">{{ user.enabled ? '停用' : '启用' }}</button>
-                <button v-if="session.can('system:user:delete')" class="danger" :disabled="user.id === session.user?.id"
-                        @click="action = { kind: 'delete', user }">删除</button>
-              </div></td>
-            </tr>
-          </tbody>
-        </table>
+    <ElForm v-if="canList" class="panel filters" v-bind="filterAttrs">
+      <ElFormItem label="用户名" for="user-filter">
+        <ElInput id="user-filter" v-model="username" name="filter" placeholder="请输入用户名" :maxlength="64" clearable />
+      </ElFormItem>
+      <ElFormItem label="状态" for="status-filter">
+        <ElSelect id="status-filter" v-model="enabled" aria-label="状态">
+          <ElOption label="全部" value="all" />
+          <ElOption label="启用" :value="true" />
+          <ElOption label="停用" :value="false" />
+        </ElSelect>
+      </ElFormItem>
+      <div class="filter-actions">
+        <ElButton type="primary" native-type="submit">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.8"/><path d="m10 10 4 4"/></svg>查询
+        </ElButton>
+        <ElButton @click="reset">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 2v4h4M2 6a6 6 0 1 1 .4 5"/></svg>重置
+        </ElButton>
       </div>
-      <div v-if="loading" role="status" class="notice-line">正在加载用户…</div>
-      <div v-else-if="error" role="alert" class="notice-line danger">{{ error }} <button @click="load(pageNum)">重试</button></div>
-      <div v-else-if="!page?.records.length" class="notice-line">暂无用户数据</div>
-      <footer>
-        <span v-if="page && !loading && !error">共 {{ page.total }} 条</span>
-        <select v-model.number="pageSize" name="size" aria-label="每页条数" @change="load(1)">
-          <option v-for="size in [10, 20, 50, 100, 200]" :key="size" :value="size">{{ size }} 条/页</option>
-        </select>
-        <button :disabled="loading || pageNum <= 1" @click="load(pageNum - 1)">上一页</button>
-        <span>{{ pageNum }} / {{ pageCount }}</span>
-        <button :disabled="loading || pageNum >= pageCount" @click="load(pageNum + 1)">下一页</button>
-      </footer>
+    </ElForm>
+    <div class="panel">
+      <header>
+        <h1>用户管理</h1>
+        <ElButton v-if="session.can('system:user:add')" type="primary" @click="action = { kind: 'add' }">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg>新增用户
+        </ElButton>
+      </header>
+      <template v-if="canList">
+        <div class="scroll" :aria-busy="loading" tabindex="0" role="region" aria-label="用户列表滚动区域">
+          <ElTable :data="loading || error ? [] : page?.records" row-key="id" aria-label="用户列表">
+            <ElTableColumn label="用户名" min-width="200">
+              <template #default="{ row }">
+                <div class="identity">
+                  <span class="avatar" aria-hidden="true">{{ row.username.slice(0, 1).toUpperCase() }}</span>
+                  <strong>{{ row.username }}</strong>
+                  <ElTag v-if="row.id === session.user?.id" size="small" aria-hidden="true">本人</ElTag>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn prop="nickname" label="昵称" min-width="140" />
+            <ElTableColumn label="状态" min-width="100">
+              <template #default="{ row }">
+                <ElTag :type="row.enabled ? 'success' : 'info'" effect="light" round>
+                  {{ row.enabled ? '启用' : '停用' }}
+                </ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="操作" width="220">
+              <template #default="{ row }">
+                <ElButton v-if="canQuery" link type="primary" @click="action = { kind: 'query', user: row }">详情</ElButton>
+                <ElButton v-if="canQuery && session.can('system:user:edit')" link type="primary"
+                          @click="action = { kind: 'edit', user: row }">编辑</ElButton>
+                <ElButton v-if="session.can('system:user:status')" link type="primary"
+                          :disabled="row.enabled && row.id === session.user?.id"
+                          @click="action = { kind: 'status', user: row }">{{ row.enabled ? '停用' : '启用' }}</ElButton>
+                <ElButton v-if="session.can('system:user:delete')" link type="danger" :disabled="row.id === session.user?.id"
+                          @click="action = { kind: 'delete', user: row }">删除</ElButton>
+              </template>
+            </ElTableColumn>
+            <template #empty>
+              <span v-if="loading" role="status">正在加载用户…</span>
+              <div v-else-if="error" role="alert">{{ error }} <ElButton link type="primary" @click="load(pageNum)">重试</ElButton></div>
+              <span v-else>暂无用户数据</span>
+            </template>
+          </ElTable>
+        </div>
+        <footer>
+          <span v-if="page && !loading && !error">共 {{ page.total }} 条</span>
+          <ElSelect v-model="pageSize" aria-label="每页条数" @change="load(1)">
+            <ElOption v-for="size in [10, 20, 50, 100, 200]" :key="size" :label="`${size} 条/页`" :value="size" />
+          </ElSelect>
+          <ElPagination background layout="prev, pager, next" :current-page="pageNum" :page-count="pageCount"
+                        :pager-count="5" :disabled="loading" @update:current-page="load" />
+        </footer>
+      </template>
+      <div v-else class="notice-line">当前账号没有查看用户列表的权限。</div>
     </div>
-    <div v-else class="panel notice-line">当前账号没有查看用户列表的权限。</div>
     <UserDialog v-if="action" :action="action" @close="action = undefined" @saved="refresh" />
   </section>
 </template>
 
 <style scoped>
-.users { --line: #e4ebef; --muted: #58707e; --brand: var(--el-color-primary); font-size: 14px; min-width: 0; }
-header, form, footer, .actions, label { display: flex; align-items: center; gap: 10px; }
-header { justify-content: space-between; margin-bottom: 22px; }
-h1 { font-size: clamp(22px, 3vw, 27px); }
-.users :deep(button), .users :deep(input:not([type=checkbox])), select {
-  border: 1px solid #cddae1; border-radius: 8px; background: white; color: inherit;
-  font: inherit; min-height: 38px; padding: 7px 13px; transition: border-color .16s, background .16s;
-}
-.users :deep(button), select { cursor: pointer; white-space: nowrap; }
-.users :deep(button:hover:not(:disabled)) { color: var(--brand); border-color: var(--brand); background: #f2fbfa; }
-.users :deep(button:disabled) { color: #97a7b0; cursor: not-allowed; }
-.users :deep(:focus-visible) { outline: 3px solid #08776f33; outline-offset: 1px; }
-.users :deep(button.primary) { color: white; border-color: transparent; background: var(--brand); padding-inline: 19px; font-weight: 550; }
-.users :deep(button.primary:hover:not(:disabled)) { color: white; background: var(--el-color-primary-dark-2); border-color: transparent; }
-.users :deep(button.primary:disabled) { opacity: .6; }
-.add { display: flex; align-items: center; gap: 7px; box-shadow: 0 3px 7px #07615c18; }
-.add svg { width: 16px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
-.panel { background: white; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 5px 22px #183e5106; overflow: hidden; }
-form { flex-wrap: wrap; padding: 22px 24px; }
-label { margin-right: 10px; }
-input { width: clamp(160px, 20vw, 260px); }
-select { min-width: 112px; }
+.panel { background: white; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; overflow: hidden; }
+header, .filters, footer, .identity, .filter-actions, h1 { display: flex; align-items: center; }
+header { justify-content: space-between; padding: 18px 22px; }
+h1 { gap: 10px; font-weight: 650; font-size: 18px; }
+h1::before { content: ''; width: 4px; height: 18px; border-radius: 2px; background: var(--el-color-primary); }
+svg { width: 15px; height: 15px; margin-right: 6px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.filters { flex-wrap: wrap; gap: 16px 28px; margin-bottom: 16px; padding: 22px; }
+.filters .el-form-item { margin: 0; }
+.filters .el-input { width: clamp(160px, 18vw, 280px); }
+.filters .el-select { width: 160px; }
+.filter-actions { margin-left: auto; }
 .scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; text-align: left; }
-th, td { padding: 13px 24px; border-bottom: 1px solid var(--line); }
-th { background: #f5f8fa; color: var(--muted); font-size: 13px; font-weight: 550; white-space: nowrap; }
-td:first-child, td:nth-child(2) { min-width: 130px; max-width: 320px; overflow-wrap: anywhere; }
-strong { font-weight: 580; }
-small { display: inline-block; margin-left: 8px; color: var(--muted); font-size: 12px; }
-tbody tr:hover { background: #f8fbfc; }
-.badge { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 20px; color: #647380; background: #eff3f6; white-space: nowrap; font-size: 12px; }
-.badge::before { content: ''; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
-.active { color: #057465; background: #e5f7f0; }
-.actions { gap: 16px; }
-.users .actions button { background: none; padding: 4px 0; border: 0; color: var(--brand); min-height: 30px; }
-.users .actions button:disabled { color: #99abb5; }
-.users .actions button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; background: transparent; }
-.notice-line { text-align: center; padding: 60px 16px; color: var(--muted); }
-.users .danger, .users .actions .danger:not(:disabled) { color: #b73b40; }
-footer { flex-wrap: wrap; justify-content: flex-end; padding: 17px 24px; color: var(--muted); font-size: 13px; }
-footer span:first-child { margin-right: auto; }
-footer select, .users footer button { min-height: 33px; min-width: 0; padding: 6px 10px; }
+.el-table { min-width: 680px; --el-table-header-bg-color: #f5f7fa; --el-table-header-text-color: #526278; }
+.el-table :deep(.cell) { padding-inline: 20px; }
+.el-table :deep(.el-table__cell) { padding-block: 12px; }
+.el-table :deep(.el-button + .el-button) { margin-left: 8px; }
+.identity { gap: 10px; }
+.identity .avatar { width: 30px; height: 30px; font-size: 13px; }
+.identity strong { font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+[role=alert] { color: var(--el-color-danger); }
+.notice-line { text-align: center; padding: 60px 16px; color: var(--el-text-color-secondary); }
+footer { flex-wrap: wrap; justify-content: flex-end; gap: 12px; padding: 16px 20px; color: var(--el-text-color-regular); }
+footer span { margin-right: auto; }
+footer .el-select { width: 115px; }
 @media (max-width: 760px) {
-  form, footer { padding: 16px; }
-  label { width: 100%; margin: 0 0 4px; }
-  label input, label select { width: calc(100% - 58px); margin-left: auto; }
-  th, td { padding-inline: 16px; }
-  footer { gap: 7px; }
+  .filters, footer, header { padding: 14px; }
+  .filters { gap: 12px; }
+  .filters .el-form-item, .filter-actions, .filters .el-input, .filters .el-select { width: 100%; }
+  .filters :deep(.el-form-item__label) { width: 56px; }
+  .filter-actions .el-button { flex: 1; }
+  footer .el-pagination { justify-content: center; width: 100%; --el-pagination-button-width: 28px; }
+  footer :deep(.el-pagination.is-background :is(.btn-prev, .btn-next, .el-pager li)) { margin: 0 2px; }
 }
 </style>

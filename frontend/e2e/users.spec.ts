@@ -20,9 +20,16 @@ async function refresh({ page, run }: Session) {
   await expect(heading(page)).toBeVisible()
 }
 
+async function choose(page: Page, label: string, option: string) {
+  const combo = page.getByRole('combobox', { name: label, exact: true })
+  await combo.press('Enter')
+  await page.getByRole('option', { name: option, exact: true }).click()
+  await expect(combo).toHaveAttribute('aria-expanded', 'false')
+}
+
 async function search({ page, run }: Session, name: string, pageSize = 20, enabled?: boolean) {
   await field(page, '用户名').fill(name)
-  if (enabled !== undefined) await page.getByRole('combobox', { name: '状态', exact: true }).selectOption({ label: enabled ? '启用' : '停用' })
+  if (enabled !== undefined) await choose(page, '状态', enabled ? '启用' : '停用')
   await run('按条件回首页查询', [list(1, pageSize, name, enabled)], () => button(page, '查询').click())
   await expect(page.getByText('正在加载用户…')).toBeHidden()
   return row(page, name)
@@ -81,7 +88,7 @@ test('分页、筛选与重置；本人不可停用、删除或移除管理员�
   await expect(button(page, '上一页')).toBeEnabled()
   await expect(rows.first()).toBeVisible()
   await expect(rows).not.toHaveCount(20)
-  await run('切换页大小回首页', [list(1, 10)], () => field(page, '每页条数').selectOption('10'))
+  await run('切换页大小回首页', [list(1, 10)], () => choose(page, '每页条数', '10 条/页'))
   await expect(rows).toHaveCount(10)
   await run('第二页', [list(2, 10)], () => button(page, '下一页').click())
   await run('上一页', [list(1, 10)], () => button(page, '上一页').click())
@@ -99,7 +106,10 @@ test('分页、筛选与重置；本人不可停用、删除或移除管理员�
   await expect(dialog).toHaveCount(0)
   await run('重置保留页大小', [list(1, 10)], () => button(page, '重置').click())
   await expect(field(page, '用户名')).toHaveValue('')
-  await expect(page.getByRole('combobox', { name: '状态', exact: true }).locator('option:checked')).toHaveText('全部')
+  const status = page.getByRole('combobox', { name: '状态', exact: true })
+  await status.press('Enter')
+  await expect(page.getByRole('option', { selected: true })).toHaveText('全部')
+  await status.press('Escape')
   await expect(rows).toHaveCount(10)
 })
 
@@ -162,13 +172,20 @@ test('新增、详情、编辑角色多选、启停和删除持久化；取消�
     await run('取消不写入', [], () => button(dialog, '取消').click())
     await expect(dialog).toHaveCount(0)
   }
+  const toggleRole = async (role: string, checked: boolean) => {
+    const checkbox = dialog.getByRole('checkbox', { name: role, exact: true })
+    await expect(checkbox).toBeEnabled()
+    await expect(checkbox).toBeChecked({ checked: !checked })
+    await dialog.getByText(role, { exact: true }).click()
+    await expect(checkbox).toBeChecked({ checked })
+  }
   const add = async () => {
     await run('新增加载角色选项', [options], () => button(page, '新增用户').click())
     await expect(field(dialog, '用户名')).toHaveValue('')
     await field(dialog, '用户名').fill(name)
     await field(dialog, '昵称').fill('初始昵称')
     await password(dialog)
-    await field(dialog, '只读用户').check()
+    await toggleRole('只读用户', true)
   }
   await add()
   await cancel()
@@ -196,11 +213,11 @@ test('新增、详情、编辑角色多选、启停和删除持久化；取消�
   }
   await edit('初始昵称', false)
   await field(dialog, '昵称').fill('不应保存')
-  await field(dialog, '只读用户').uncheck()
+  await toggleRole('只读用户', false)
   await cancel()
   await edit('初始昵称', false)
   await field(dialog, '昵称').fill('更新昵称')
-  await field(dialog, '管理员').check()
+  await toggleRole('管理员', true)
   await run('保存多选角色', [{ method: 'PUT', path }, filtered], () => button(dialog, '保存').click())
   await expect(dialog).toHaveCount(0)
   await refresh(session)
