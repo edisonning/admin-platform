@@ -1,0 +1,8 @@
+---
+springdoc:
+  api-docs:
+    enabled: true
+
+admin:
+  cors:
+    allowed-origins: http://localhost:5173

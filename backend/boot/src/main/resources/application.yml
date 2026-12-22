@@ -1,0 +1,62 @@
+---
+spring:
+  application:
+    name: admin-platform
+  datasource:
+    url: ${ADMIN_DB_URL}
+    username: ${ADMIN_DB_USER}
+    password: ${ADMIN_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 1
+      connection-timeout: 5000
+  flyway:
+    validate-on-migrate: true
+    clean-disabled: true
+  data:
+    redis:
+      host: ${ADMIN_REDIS_HOST}
+      port: ${ADMIN_REDIS_PORT:6379}
+      password: ${ADMIN_REDIS_PASSWORD}
+      timeout: 3s
+      connect-timeout: 3s
+      repositories:
+        enabled: false
+  profiles:
+    default: prod
+  web:
+    resources:
+      add-mappings: false
+
+sa-token:
+  token-name: Authorization
+  token-prefix: Bearer
+  token-style: uuid
+  timeout: 28800
+  is-concurrent: false
+  is-share: false
+  is-read-cookie: false
+  is-read-body: false
+  is-read-header: true
+  is-write-header: false
+  is-print: false
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/*/*Mapper.xml
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+server:
+  port: ${SERVER_PORT:8080}
+
+logging:
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"
+
+springdoc:
+  api-docs:
+    enabled: false
+  paths-to-match: /api/v1/**
+  default-produces-media-type: application/json

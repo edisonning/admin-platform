@@ -1,0 +1,31 @@
+---
+name: Merge verified business PR
+'on': workflow_call
+permissions: {}
+jobs:
+  decide:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'edisonning/admin-platform' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.id == 12489741 &&
+      !github.event.pull_request.draft &&
+      vars.BUSINESS_AUTO_MERGE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/auto_merge.py
+          sparse-checkout-cone-mode: false
+      - name: Evaluate base policy and squash the verified SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/auto_merge.py >> "$GITHUB_STEP_SUMMARY"

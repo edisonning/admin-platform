@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 420" fill="none">
+  <defs>
+    <linearGradient id="glass" x2=".95" y2=".65">
+      <stop stop-color="#afffef"/><stop offset=".5" stop-color="#41e1c2"/><stop offset="1" stop-color="#109ea0"/>
+    </linearGradient>
+    <linearGradient id="edge"><stop stop-color="#1aa5af"/><stop offset=".49" stop-color="#5ce4d8"/><stop offset=".51" stop-color="#0f8998"/><stop offset="1" stop-color="#056475"/></linearGradient>
+    <pattern id="mesh" width="64" height="36" patternUnits="userSpaceOnUse"><path d="m0 0 64 36M0 36 64 0" stroke="#85e7d8" stroke-width=".7"/></pattern>
+    <g id="layer" stroke="#82efdc" stroke-linejoin="round">
+      <path d="M-138 0v18q0 6 8 10L-12 95q12 7 24 0l118-67q8-4 8-10V0" fill="url(#edge)"/>
+      <path d="M-130-9-12-76q12-7 24 0L130-9q16 9 0 18L12 76q-12 7-24 0L-130 9q-16-9 0-18Z" fill="url(#glass)"/>
+      <path d="m83 46 32-18" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="dot"><circle r="9" fill="#6affdb" opacity=".15"/><circle r="3.5" fill="#8dffe6"/></g>
+  </defs>
+  <path fill="url(#mesh)" opacity=".15" d="M0 0h480v420H0z"/>
+  <g stroke="#60dcc7" opacity=".7">
+    <path d="m0 126 64 36 64-36m224 108 64 36 64-36M0 270l32-18 64 36 64-36m160-126 64-36 96 54"/>
+    <path d="M102 143v126m276 0V143M240 62v280" stroke-dasharray="4 5"/>
+  </g>
+  <use xlink:href="#dot" x="64" y="162"/><use xlink:href="#dot" x="384" y="90"/>
+  <use xlink:href="#dot" x="416" y="270"/><use xlink:href="#dot" x="96" y="288"/>
+  <use xlink:href="#layer" x="240" y="266" opacity=".35"/>
+  <use xlink:href="#layer" x="240" y="202" opacity=".64"/>
+  <use xlink:href="#layer" x="240" y="138"/>
+  <path d="m240 103 61 35-61 35-61-35z" stroke="white" stroke-width="2" opacity=".85"/>
+  <path d="m240 117 37 21-37 21-37-21z" fill="#f1fffc"/>
+</svg>

@@ -1,0 +1,24 @@
+---
+spring:
+  config:
+    activate:
+      on-profile: "dev & !prod"
+  datasource:
+    url: >-
+      jdbc:mysql://127.0.0.1:${ADMIN_DB_PORT:13306}/admin_platform?connectionTimeZone=UTC
+    username: admin_app
+  data:
+    redis:
+      host: 127.0.0.1
+      port: ${ADMIN_REDIS_PORT:16379}
+  web:
+    resources:
+      add-mappings: true
+
+springdoc:
+  api-docs:
+    enabled: true
+
+admin:
+  cors:
+    allowed-origins: http://localhost:5173,http://127.0.0.1:5173

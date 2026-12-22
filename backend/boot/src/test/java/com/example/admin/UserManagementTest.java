@@ -1,0 +1,368 @@
+package com.example.admin;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@ActiveProfiles("dev")
+@AutoConfigureMockMvc
+class UserManagementTest extends IntegrationTest {
+    private static final String USERS = "/api/v1/system/users";
+    private static final String AUTH = "/api/v1/auth";
+    private static final String PASSWORD = "dev-fixture-only";
+    private final String prefix = "mgmt-" + UUID.randomUUID();
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired JsonMapper json;
+    @Autowired StringRedisTemplate redis;
+    @Autowired PlatformTransactionManager transactions;
+    private String admin;
+    private String adminId;
+
+    @BeforeEach
+    void setup() throws Exception {
+        jdbc.update("""
+                INSERT INTO sys_user(username,nickname,password_hash,created_at,updated_at)
+                SELECT ?, nickname, password_hash, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM sys_user WHERE username='admin'
+                """, prefix);
+        adminId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username=?", String.class, prefix);
+        jdbc.update("INSERT INTO sys_user_role VALUES (?,1)", adminId);
+        admin = login(prefix);
+    }
+
+    @AfterEach
+    void cleanup() throws Exception {
+        if (admin != null) mvc.perform(post(AUTH + "/logout").header("Authorization", admin));
+        jdbc.update("DELETE FROM sys_user WHERE username LIKE ?", prefix + "%");
+        jdbc.update("DELETE FROM sys_role WHERE code=?", prefix);
+    }
+
+    @Test
+    void createsHashedCredentialsAndQueriesPublicFieldsOnly() throws Exception {
+        String id = create("reader", List.of("1"));
+        String hash = jdbc.queryForObject("SELECT password_hash FROM sys_user WHERE id=?", String.class, id);
+        assertThat(new BCryptPasswordEncoder().matches(PASSWORD, hash)).isTrue();
+        request(get(USERS + "/" + id), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.username").value(prefix + "reader"))
+                .andExpect(jsonPath("$.data.nickname").value("测试"))
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.roleIds", contains("1")))
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(content().string(not(containsString(hash))));
+        request(get(USERS + "/role-options"), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("1"))
+                .andExpect(jsonPath("$.data[0].code").value("admin"))
+                .andExpect(jsonPath("$.data[0].name").value("管理员"));
+        request(post(AUTH + "/logout"), login(prefix + "reader")).andExpect(status().isOk());
+    }
+
+    @Test
+    void pagesByLiteralUsernameAndEnabledInDescendingIdOrder() throws Exception {
+        String first = create("page_1", List.of());
+        create("page_2", List.of());
+        String disabled = create("page_3", List.of());
+        create("pageX", List.of());
+        setEnabled(admin, disabled, false).andExpect(status().isOk());
+        request(get(USERS).param("username", prefix + "page_").param("enabled", "true")
+                .param("pageNum", "2").param("pageSize", "1"), admin)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value("2"))
+                .andExpect(jsonPath("$.data.pageNum").value(2))
+                .andExpect(jsonPath("$.data.pageSize").value(1))
+                .andExpect(jsonPath("$.data.records", hasSize(1)))
+                .andExpect(jsonPath("$.data.records[0].id").value(first))
+                .andExpect(jsonPath("$.data.records[0].passwordHash").doesNotExist());
+        request(get(USERS).param("username", prefix).param("enabled", "false"), admin)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value("1"))
+                .andExpect(jsonPath("$.data.records[0].id").value(disabled))
+                .andExpect(jsonPath("$.data.pageNum").value(1)).andExpect(jsonPath("$.data.pageSize").value(20));
+    }
+
+    @Test
+    void validatesPaginationCredentialsAndWriteBodies() throws Exception {
+        request(get(USERS).param("pageNum", "0"), admin).andExpect(status().isBadRequest());
+        request(get(USERS).param("pageSize", "201"), admin).andExpect(status().isBadRequest());
+        request(get(USERS + "/invalid"), admin).andExpect(status().isBadRequest());
+        request(get(USERS + "/0"), admin).andExpect(status().isBadRequest());
+        request(get(USERS + "/9223372036854775807"), admin).andExpect(status().isNotFound());
+        send(put(USERS + "/" + adminId), admin, Map.of("nickname", "  ")).andExpect(status().isBadRequest());
+        send(patch(USERS + "/" + adminId + "/status"), admin, Map.of()).andExpect(status().isBadRequest());
+        for (String password : List.of("12345678901", "密".repeat(25), " ".repeat(12))) {
+            send(post(USERS), admin, Map.of("username", prefix + "bad", "password", password, "nickname", "测试"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40001));
+        }
+        send(post(USERS), admin, Map.of("username", prefix + "ok", "password", "密".repeat(4), "nickname", "测试"))
+                .andExpect(status().isOk());
+        add(admin, "invalid-role", List.of("0")).andExpect(status().isBadRequest());
+        add(admin, "duplicate-role", List.of("1", "1")).andExpect(status().isBadRequest());
+        add(admin, "unknown-role", List.of("9223372036854775807")).andExpect(status().isBadRequest());
+        add(admin, "unknown-role", List.of()).andExpect(status().isOk());
+    }
+
+    @Test
+    void replacesRolesAtomicallyAndRechecksPermissionsWithSameToken() throws Exception {
+        String id = create("roles", List.of());
+        String token = login(prefix + "roles");
+        mvc.perform(get(USERS)).andExpect(status().isUnauthorized());
+        request(get(USERS), token).andExpect(status().isForbidden());
+        request(get(USERS + "/" + id), token).andExpect(status().isForbidden());
+        add(token, "unauthorized", List.of()).andExpect(status().isForbidden());
+        send(put(USERS + "/" + id), token, Map.of("nickname", "更名")).andExpect(status().isForbidden());
+        setEnabled(token, id, true).andExpect(status().isForbidden());
+        request(delete(USERS + "/" + adminId), token).andExpect(status().isForbidden());
+        edit(admin, id, "授权", List.of("1")).andExpect(status().isOk());
+        request(get(USERS), token).andExpect(status().isOk());
+        send(put(USERS + "/" + id), admin, Map.of("nickname", "保留角色")).andExpect(status().isOk());
+        edit(admin, id, "回滚", List.of("1", "9223372036854775807")).andExpect(status().isBadRequest());
+        request(get(USERS + "/" + id), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roleIds", contains("1")))
+                .andExpect(jsonPath("$.data.nickname").value("保留角色"));
+        edit(admin, id, "清空", List.of()).andExpect(status().isOk());
+        request(get(USERS), token).andExpect(status().isForbidden());
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void delegatedWriterCannotGrantClearOrManageAdmins() throws Exception {
+        jdbc.update("INSERT INTO sys_role(code,name) VALUES (?, '委托管理')", prefix);
+        String role = jdbc.queryForObject("SELECT id FROM sys_role WHERE code=?", String.class, prefix);
+        jdbc.update("INSERT INTO sys_role_permission SELECT ?,id FROM sys_permission", role);
+        String writer = create("writer", List.of(role));
+        String token = login(prefix + "writer");
+        request(get(USERS + "/role-options"), token).andExpect(status().isForbidden());
+        add(token, "privileged", List.of("1")).andExpect(status().isForbidden());
+        add(token, "ordinary", List.of()).andExpect(status().isOk());
+        send(put(USERS + "/" + writer), token, Map.of("nickname", "更名")).andExpect(status().isOk());
+        edit(token, writer, "提权", List.of("1")).andExpect(status().isForbidden());
+        edit(token, writer, "清空", List.of()).andExpect(status().isForbidden());
+        send(put(USERS + "/" + adminId), token, Map.of("nickname", "改管理员")).andExpect(status().isForbidden());
+        setEnabled(token, adminId, false).andExpect(status().isForbidden());
+        request(delete(USERS + "/" + adminId), token).andExpect(status().isForbidden());
+        request(get(USERS + "/" + writer), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("更名"))
+                .andExpect(jsonPath("$.data.roleIds", contains(role)));
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void preventsSelfLockout() throws Exception {
+        request(delete(USERS + "/" + adminId), admin).andExpect(status().isForbidden());
+        setEnabled(admin, adminId, false).andExpect(status().isForbidden());
+        edit(admin, adminId, "降权", List.of()).andExpect(status().isForbidden());
+        request(get(USERS + "/" + adminId), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.nickname").value("管理员"))
+                .andExpect(jsonPath("$.data.roleIds", contains("1")));
+    }
+
+    @Test
+    void reenableCannotRestoreASessionLeftBehindByAnInterruptedRevocation() throws Exception {
+        String id = create("interrupted", List.of());
+        String old = login(prefix + "interrupted");
+        jdbc.update("UPDATE sys_user SET enabled=false WHERE id=?", id);
+        setEnabled(admin, id, true).andExpect(status().isOk());
+        request(get(AUTH + "/me"), old).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"login", "disable", "delete"})
+    void failedCommitDoesNotReplaceOrRevokeTheExistingSession(String action) throws Exception {
+        String id = create("commit", List.of());
+        String old = login(prefix + "commit");
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void beforeCommit(boolean readOnly) {
+                    throw new IllegalStateException("fixture: abort commit");
+                }
+            });
+            try {
+                var result = switch (action) {
+                    case "login" -> credentials(prefix + "commit");
+                    case "disable" -> setEnabled(admin, id, false);
+                    case "delete" -> request(delete(USERS + "/" + id), admin);
+                    default -> throw new AssertionError(action);
+                };
+                result.andExpect(status().isOk());
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        })).isInstanceOf(IllegalStateException.class).hasMessage("fixture: abort commit");
+        assertSessionLockReleased(id);
+        request(get(USERS + "/" + id), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true));
+        request(get(AUTH + "/me"), old).andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(id));
+    }
+
+    private void assertSessionLockReleased(String id) {
+        assertThat(jdbc.queryForObject("SELECT IS_FREE_LOCK(CONCAT('admin-platform:session:', ?))", Integer.class, id))
+                .as("account lock released after transaction completion").isOne();
+    }
+
+    @Test
+    void concurrentLoginAndDisableCannotLeaveAnActiveSessionAfterReenable() throws Exception {
+        String id = create("concurrent", List.of());
+        String original = login(prefix + "concurrent");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var login = pool.submit(() -> credentials(prefix + "concurrent").andReturn().getResponse());
+            var disable = pool.submit(() -> setEnabled(admin, id, false).andReturn().getResponse().getStatus());
+            assertThat(disable.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+            var response = login.get(10, TimeUnit.SECONDS);
+            assertThat(response.getStatus()).isIn(200, 401);
+            assertSessionLockReleased(id);
+            setEnabled(admin, id, true).andExpect(status().isOk());
+            request(get(AUTH + "/me"), original).andExpect(status().isUnauthorized());
+            if (response.getStatus() == 200) {
+                String token = json.readTree(response.getContentAsByteArray()).at("/data/token").asString();
+                request(get(AUTH + "/me"), "Bearer " + token).andExpect(status().isUnauthorized());
+            }
+            String fresh = login(prefix + "concurrent");
+            setEnabled(admin, id, true).andExpect(status().isOk());
+            request(get(AUTH + "/me"), fresh).andExpect(status().isOk());
+            assertSessionLockReleased(id);
+        }
+    }
+
+    @Test
+    void revokesSessionsAndReservesDeletedUsername() throws Exception {
+        String id = create("lifecycle", List.of("1"));
+        String first = login(prefix + "lifecycle");
+        setEnabled(admin, id, false).andExpect(status().isOk());
+        assertThat(redis.hasKey("Authorization:login:token:" + first.substring(7))).isFalse();
+        credentials(prefix + "lifecycle").andExpect(status().isUnauthorized());
+        setEnabled(admin, id, true).andExpect(status().isOk());
+        request(get(AUTH + "/me"), first).andExpect(status().isUnauthorized());
+        String second = login(prefix + "lifecycle");
+        request(delete(USERS + "/" + id), admin).andExpect(status().isOk());
+        assertThat(redis.hasKey("Authorization:login:token:" + second.substring(7))).isFalse();
+        assertThat(jdbc.queryForObject("SELECT deleted FROM sys_user WHERE id=?", Boolean.class, id)).isTrue();
+        request(get(AUTH + "/me"), second).andExpect(status().isUnauthorized());
+        credentials(prefix + "lifecycle").andExpect(status().isUnauthorized());
+        request(get(USERS).param("username", prefix + "lifecycle"), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value("0")).andExpect(jsonPath("$.data.records").isEmpty());
+        request(get(USERS + "/" + id), admin).andExpect(status().isNotFound());
+        edit(admin, id, "修改", List.of()).andExpect(status().isNotFound());
+        setEnabled(admin, id, true).andExpect(status().isNotFound());
+        request(delete(USERS + "/" + id), admin).andExpect(status().isNotFound());
+        add(admin, "lifecycle", List.of()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40901));
+    }
+
+    @Test
+    void simultaneousDemotionsCannotRemoveBothAdministrators() throws Exception {
+        String otherId = create("other", List.of("1"));
+        String other = login(prefix + "other");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> edit(admin, otherId, "降权", List.of()).andReturn().getResponse().getStatus());
+            var b = pool.submit(() -> edit(other, adminId, "降权", List.of()).andReturn().getResponse().getStatus());
+            assertThat(List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 403);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_role WHERE user_id IN (?,?) AND role_id=1",
+                Integer.class, adminId, otherId)).isEqualTo(1);
+        request(post(AUTH + "/logout"), other).andExpect(status().isOk());
+    }
+
+    @Test
+    void duplicateWriteCannotChangeDataAndKeysAreIsolatedByActorAndOperation() throws Exception {
+        String id = create("key", List.of());
+        String otherId = create("other", List.of("1"));
+        String other = login(prefix + "other");
+        String key = UUID.randomUUID().toString();
+        String path = USERS + "/" + id;
+        send(put(path).header("Idempotency-Key", key), admin, Map.of("nickname", "第一次"))
+                .andExpect(status().isOk());
+        send(put(path).header("Idempotency-Key", key), admin, Map.of("nickname", "重复"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(40902));
+        request(get(path), admin).andExpect(jsonPath("$.data.nickname").value("第一次"));
+        send(put(path).header("Idempotency-Key", key), other, Map.of("nickname", "另一人"))
+                .andExpect(status().isOk());
+        send(patch(path + "/status").header("Idempotency-Key", key), admin, Map.of("enabled", false))
+                .andExpect(status().isOk());
+        edit(admin, otherId, "降权", List.of()).andExpect(status().isOk());
+        send(put(path).header("Idempotency-Key", key), other, Map.of("nickname", "越权"))
+                .andExpect(status().isForbidden());
+        request(post(AUTH + "/logout"), other).andExpect(status().isOk());
+    }
+
+    @Test
+    void concurrentDuplicateCreatesYieldOneConflict() throws Exception {
+        create("other", List.of("1"));
+        String other = login(prefix + "other");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> add(admin, "race", List.of()).andReturn().getResponse().getStatus());
+            var b = pool.submit(() -> add(other, "race", List.of()).andReturn().getResponse().getStatus());
+            assertThat(List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        request(post(AUTH + "/logout"), other).andExpect(status().isOk());
+    }
+
+    private ResultActions setEnabled(String token, String id, boolean enabled) throws Exception {
+        return send(patch(USERS + "/" + id + "/status"), token, Map.of("enabled", enabled));
+    }
+
+    private ResultActions edit(String token, String id, String nickname, List<String> roles) throws Exception {
+        return send(put(USERS + "/" + id), token, Map.of("nickname", nickname, "roleIds", roles));
+    }
+
+    private String login(String username) throws Exception {
+        var response = credentials(username).andExpect(status().isOk()).andReturn().getResponse();
+        return "Bearer " + json.readTree(response.getContentAsByteArray()).at("/data/token").asString();
+    }
+
+    private ResultActions credentials(String username) throws Exception {
+        return mvc.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(Map.of("username", username, "password", PASSWORD))));
+    }
+
+    private String create(String suffix, List<String> roles) throws Exception {
+        var response = add(admin, suffix, roles).andExpect(status().isOk()).andExpect(jsonPath("$.data").isString())
+                .andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).at("/data").asString();
+    }
+
+    private ResultActions add(String token, String suffix, List<String> roles) throws Exception {
+        return send(post(USERS), token, Map.of("username", prefix + suffix, "nickname", "测试",
+                "password", PASSWORD, "roleIds", roles));
+    }
+
+    private ResultActions send(MockHttpServletRequestBuilder request, String token, Object body) throws Exception {
+        return request(request.contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body)), token);
+    }
+
+    private ResultActions request(MockHttpServletRequestBuilder request, String token) throws Exception {
+        return mvc.perform(request.header("Authorization", token));
+    }
+}

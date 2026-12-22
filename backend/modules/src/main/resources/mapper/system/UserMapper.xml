@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.admin.modules.system.mapper.UserMapper">
+    <!-- Connection-scoped lock bridges the gap between row-lock release and the Redis callback. -->
+    <select id="acquireSessionLock" resultType="int" useCache="false" flushCache="true">
+        SELECT GET_LOCK(CONCAT('admin-platform:session:', #{id}), 5)
+    </select>
+    <select id="releaseSessionLock" resultType="int" useCache="false" flushCache="true">
+        SELECT RELEASE_LOCK(CONCAT('admin-platform:session:', #{id}))
+    </select>
+    <select id="lockByUsername" resultType="com.example.admin.modules.system.domain.entity.UserEntity">
+        SELECT id, username, nickname, password_hash, enabled
+        FROM sys_user WHERE username = #{username} AND deleted = FALSE FOR UPDATE
+    </select>
+    <select id="permissions" resultType="string">
+        SELECT DISTINCT p.code FROM sys_permission p
+        JOIN sys_role_permission rp ON rp.permission_id = p.id
+        JOIN sys_user_role ur ON ur.role_id = rp.role_id
+        JOIN sys_user u ON u.id = ur.user_id AND u.deleted = FALSE
+        WHERE ur.user_id = #{userId} ORDER BY p.code
+    </select>
+    <select id="roles" resultType="string">
+        SELECT r.code FROM sys_role r JOIN sys_user_role ur ON ur.role_id = r.id
+        JOIN sys_user u ON u.id = ur.user_id AND u.deleted = FALSE
+        WHERE ur.user_id = #{userId} ORDER BY r.code
+    </select>
+    <select id="menus" resultType="com.example.admin.modules.system.domain.vo.MenuVO">
+        SELECT m.id, m.title, m.route_name FROM sys_menu m
+        WHERE EXISTS (
+            SELECT 1 FROM sys_role_menu rm JOIN sys_user_role ur ON ur.role_id = rm.role_id
+            JOIN sys_user u ON u.id = ur.user_id AND u.deleted = FALSE
+            WHERE rm.menu_id = m.id AND ur.user_id = #{userId}
+        )
+        ORDER BY m.sort_order, m.id
+    </select>
+    <update id="disable">
+        UPDATE sys_user SET enabled = FALSE, updated_at = UTC_TIMESTAMP() WHERE id = #{userId} AND deleted = FALSE
+    </update>
+    <!-- Bootstrap runs only on a never-populated database; deleted usernames remain reserved. -->
+    <select id="hasUsers" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM sys_user)
+    </select>
+    <insert id="grantAdminRole">
+        INSERT INTO sys_user_role (user_id, role_id)
+        SELECT #{userId}, id FROM sys_role WHERE code = 'admin'
+    </insert>
+
+    <select id="pageUsers" resultType="com.example.admin.modules.system.domain.vo.UserVO">
+        SELECT id, username, nickname, enabled FROM sys_user WHERE deleted = FALSE
+        <if test="username != null and username != ''">AND LOCATE(#{username}, username) > 0</if>
+        <if test="enabled != null">AND enabled = #{enabled}</if>
+        ORDER BY id DESC
+    </select>
+    <select id="lockById" resultType="com.example.admin.modules.system.domain.vo.UserVO">
+        SELECT id, username, nickname, enabled FROM sys_user WHERE id = #{id} AND deleted = FALSE FOR UPDATE
+    </select>
+    <update id="updateNickname">
+        UPDATE sys_user SET nickname = #{nickname}, updated_at = UTC_TIMESTAMP() WHERE id = #{id} AND deleted = FALSE
+    </update>
+    <update id="enable">
+        UPDATE sys_user SET enabled = TRUE, updated_at = UTC_TIMESTAMP() WHERE id = #{id} AND deleted = FALSE
+    </update>
+    <select id="roleOptions" resultType="com.example.admin.modules.system.domain.vo.RoleOptionVO">
+        SELECT id, code, name FROM sys_role ORDER BY id
+    </select>
+    <select id="roleIds" resultType="long">
+        SELECT ur.role_id FROM sys_user_role ur JOIN sys_user u ON u.id = ur.user_id
+        WHERE ur.user_id = #{userId} AND u.deleted = FALSE ORDER BY ur.role_id
+    </select>
+    <select id="lockRoleCodes" resultType="string">
+        SELECT code FROM sys_role WHERE id IN
+        <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">#{roleId}</foreach>
+        FOR SHARE
+    </select>
+    <delete id="removeRoles">
+        DELETE FROM sys_user_role WHERE user_id = #{userId}
+    </delete>
+    <insert id="assignRoles">
+        INSERT INTO sys_user_role (user_id, role_id) VALUES
+        <foreach collection="roleIds" item="roleId" separator=",">(#{userId}, #{roleId})</foreach>
+    </insert>
+</mapper>

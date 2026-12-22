@@ -1,0 +1,47 @@
+---
+name: Full-stack verification
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-all:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961  # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444  # v5
+        with:
+          node-version: '24.24.0'
+      - run: npm install -g npm@11.21.3
+      - name: Install Chromium system libraries
+        working-directory: frontend
+        run: |
+          npm ci
+          ./node_modules/.bin/playwright install-deps chromium
+      - run: bash scripts/verify-all.sh
+
+  merge-business:
+    needs: verify-all
+    if: >-
+      needs.verify-all.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.id == 12489741 &&
+      vars.BUSINESS_AUTO_MERGE == 'true'
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/auto-merge.yml
