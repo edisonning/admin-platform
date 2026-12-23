@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authApi } from '@/api/auth'
-import { userApi, type UserQuery } from '@/api/system/user'
+import { userApi } from '@/api/system/user'
 import { configureRequest, request } from '@/utils/request'
 
 const pending: Transport[] = []
@@ -100,18 +100,16 @@ it('传递可选分页查询，保留字符串总数', async () => {
   expect((await users).total).toBe('20')
 })
 
-it('包装层只发送契约字段，即使变量被提前声明为较窄的类型', async () => {
+it('查询和修改直接接收含额外字段的变量，只发送各自的契约字段', async () => {
   const raw = { pageNum: 2, enabled: false, nickname: '测试', roleIds: ['1'], typo: true }
-  const query: UserQuery = raw
-  const edit: Parameters<typeof userApi.update>[1] = raw
-  const list = userApi.list(query)
+  const list = userApi.list(raw)
   const get = nextRequest()
   const params = new URL(get.url, location.origin).searchParams
   get.respond(200, { records: [], total: '0', pageNum: 2, pageSize: 20 })
   await list
   expect.soft(Object.fromEntries(params)).toEqual({ pageNum: '2', enabled: 'false' })
 
-  const save = userApi.update('5', edit)
+  const save = userApi.update('5', raw)
   const put = nextRequest()
   put.respond(200, true)
   await save
@@ -120,23 +118,19 @@ it('包装层只发送契约字段，即使变量被提前声明为较窄的类�
 
 it('登录、新增和启停复用同一数据源时各自只提交允许的字段', async () => {
   const raw = { username: 'u', password: 'fixture-only', nickname: 'n', enabled: false, typo: 1 }
-  const login: Parameters<typeof authApi.login>[0] = raw
-  const create: Parameters<typeof userApi.create>[0] = raw
-  const status: Parameters<typeof userApi.status>[1] = raw
-
-  const signedIn = authApi.login(login)
+  const signedIn = authApi.login(raw)
   const signInRequest = nextRequest()
   signInRequest.respond(200, { token: 'new', expiresIn: '28800' })
   await signedIn
   expect(JSON.parse(String(signInRequest.body))).toEqual({ username: 'u', password: 'fixture-only' })
 
-  const created = userApi.create(create)
+  const created = userApi.create(raw)
   const createRequest = nextRequest()
   createRequest.respond(200, '5')
   await created
   expect(JSON.parse(String(createRequest.body))).toEqual({ username: 'u', password: 'fixture-only', nickname: 'n' })
 
-  const disabled = userApi.status('5', status)
+  const disabled = userApi.status('5', raw)
   const statusRequest = nextRequest()
   statusRequest.respond(200, true)
   await disabled

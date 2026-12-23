@@ -71,16 +71,24 @@ function typeCases() {
     "userApi.update('1', { nickname: 'n' })",
     "userApi.update('1', { ...edit, roleIds: [] })",
     "userApi.status('1', status)",
-  ]
-  const invalid = [
+    // Structural typing accepts extra fields from variables and spreads. HTTP tests verify filtering.
     'userApi.list(badQuery)',
     'userApi.list(badUnion)',
-    'userApi.list({ pageNum: 1, typo: true })',
     'userApi.list({ ...extra, ...query })',
     'authApi.login({ ...login, ...extra })',
     'userApi.create({ ...login, ...badEdit })',
     "userApi.update('1', badEdit)",
     "userApi.status('1', { ...extra, ...status })",
+  ]
+  const invalid = [
+    'userApi.list({ pageNum: 1, typo: true })',
+    "userApi.list({ pageNum: '1' })",
+    "authApi.login({ username: 'u' })",
+    'authApi.login({ ...login, typo: true })',
+    'userApi.create(login)',
+    'userApi.create({ ...login, ...edit, roleIds: [1] })',
+    "userApi.update('1', { nickname: false })",
+    "userApi.status('1', { enabled: 1 })",
   ]
   put('tests/api-wrappers.ts', [...valid, ...invalid].join('\n'))
   const output = run('vue-tsc', ['--noEmit', '--pretty', 'false'], 2)
@@ -91,7 +99,7 @@ function typeCases() {
   assert.ok(lines.every(line => line > valid.length), `Valid API call rejected:\n${output}`)
   const missing = invalid.filter((_, i) => !diagnostics.some(([, line, code]) =>
     Number(line) === valid.length + i + 1 && ['2322', '2345', '2353'].includes(code)))
-  assert.deepEqual(missing, [], 'API wrappers must reject extra keys at the call site')
+  assert.deepEqual(missing, [], 'API wrappers must reject invalid types, missing fields and unknown literal keys')
   console.log(`✓ vue-tsc: template + ${cases.length} strict contract/type cases + ${invalid.length} API wrapper cases`)
 }
 
