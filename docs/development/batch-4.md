@@ -18,7 +18,7 @@
 1. `package.json`、`package-lock.json`、`index.html`、`tsconfig*.json`、`vite.config.ts`、`.env.dev`、`.env.prod`、`src/main.ts`、`src/App.vue`：记录可复现的 Node/npm 版本，用 npm 锁定 Vue 3、Vite、TypeScript strict、Pinia、Element Plus、Vue Router。组件使用 Composition API 与 `<script setup lang="ts">`。`dev` 显式用 `--mode dev`，`build` 用 `--mode prod`；开发代理 `/api` 到本地后端，保留 `/api/v1`，生产按已确认入口部署，不依赖 Vite 开发代理。客户端环境变量不得包含秘密。
 2. `src/api/generated/openapi.d.ts`、`src/api/auth.ts`、`src/utils/request.ts`、`scripts/` 下契约检查：实现下述类型与请求边界。
 3. `src/router/`、`src/stores/`、`src/layouts/`、`src/views/`、按钮权限实现及相应 Vitest 测试：交付导航、内容区、退出入口、登录与用户管理的非业务路由壳、拒绝访问及未找到页。不得用假身份或默认授权绕过守卫。
-4. `eslint.config.mjs`、`knip.json`、`scripts/graph.mjs`、`tests/checks/run.mjs`、`tests/{request,session,shell}.test.ts`。Vitest 配置在 `vite.config.ts`。违规文件仅写入临时副本并清理。
+4. `eslint.config.mjs`、`knip.json`、`scripts/check-sources.mjs`、`tests/checks/run.mjs`、`tests/{request,session,shell}.test.ts`。Vitest 配置在 `vite.config.ts`。违规文件仅写入临时副本并清理。
 5. `vue-env.d.ts` 为普通 TypeScript 工具提供 SFC 模块声明，实际模板由 `vue-tsc` 严格检查；`src/api/health.ts`、`src/style.css`、`public/{mark,layers}.svg` 提供健康检查和登录壳资源。根 `.gitignore` 已更新；新增 [ADR 0006](../adr/0006-browser-session-and-proxy.md)，更新本文件及续接入口，无后端或共享契约变更。
 
 ## 契约与请求边界

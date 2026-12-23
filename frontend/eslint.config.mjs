@@ -60,6 +60,7 @@ function transportRules(request = false) {
       { selector: `ImportExpression[source.value=/${pattern.replace('/', '\\/')}/]`, message },
       { selector: 'MemberExpression[object.type="MetaProperty"][property.name="glob"]', message: 'Use literal imports so dependencies can be checked.' },
       { selector: 'ImportExpression[source.type!="Literal"], TSImportEqualsDeclaration, Identifier[name="require"]', message: 'Use literal ES module imports.' },
+      { selector: 'TSImportType', message: 'Use a top-level import type so import/no-cycle can check the dependency.' },
       { selector: 'Identifier[name=/^(fetch|XMLHttpRequest)$/], MemberExpression[property.value=/^(fetch|XMLHttpRequest)$/], Property[key.value=/^(fetch|XMLHttpRequest)$/]', message },
       { selector: 'MemberExpression[object.name=/^(window|globalThis|self)$/][computed=true][property.type!="Literal"]', message },
     ],
@@ -134,11 +135,13 @@ export default defineConfig(
   {
     files: ['src/**/*.{ts,vue}'],
     plugins: { boundaries },
-    settings: {
-      'boundaries/files': files,
-      'boundaries/additional-dependency-nodes': [{ name: 'import-type', selector: 'TSImportType > TSLiteralType > Literal', kind: 'type' }],
-    },
+    settings: { 'boundaries/files': files },
     rules: {
+      'import/no-unresolved': 'error',
+      'import/no-self-import': 'error',
+      'import/no-restricted-paths': ['error', {
+        zones: [{ target: './src', from: './src/**/!(*.ts|*.vue|*.css)' }],
+      }],
       'boundaries/no-unknown-files': 'error',
       'boundaries/no-unknown-dependencies': 'error',
       'boundaries/dependencies': ['error', { default: 'disallow', checkAllOrigins: true, checkInternals: true, policies }],

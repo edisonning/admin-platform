@@ -19,7 +19,7 @@
 
 **Batch 6.3 前端门禁（审计 03、04、09）已由用户验收通过。**
 
-- [ESLint](../../frontend/eslint.config.mjs) 拒绝 Vue 模板表达式中的动态导入。同页组件在 TypeScript 脚本中仍能懒加载。[依赖图检查](../../frontend/scripts/graph.mjs)枚举整个 src，拒绝未纳入检查的 JS/TS 脚本，包括未引用文件。
+- [ESLint](../../frontend/eslint.config.mjs) 拒绝 Vue 模板表达式中的动态导入。同页组件在 TypeScript 脚本中仍能懒加载。[源文件检查](../../frontend/scripts/check-sources.mjs)枚举整个 src，拒绝未纳入检查的 JS/TS 脚本，包括未引用文件。
 - [请求类型](../../frontend/src/utils/request.ts)检查调用方对象的键，包括联合类型中单独分支的字段。[用户 API](../../frontend/src/api/system/user.ts) 和[登录 API](../../frontend/src/api/auth.ts)只发送对应接口声明的字段。新增可选字段时按[前端指南](../../frontend/AGENTS.md)核对发送逻辑。
 - [隔离反例](../../frontend/tests/checks/run.mjs)保留原 59 项，增加模板 2 项、脚本扩展名 7 项、API 包装函数 8 项。分别在源码副本重放模板反向导入、孤儿 .mts 和查询变量多余字段，修复前 `npm run verify` 均退出 0，修复后依次退出 1、1、2，诊断匹配 vue/no-restricted-syntax、文件路径和 TS2345。同一组[请求测试](../../frontend/tests/request.test.ts)在旧版 10 项通过、2 项失败，修复后 12 项全过。
 
