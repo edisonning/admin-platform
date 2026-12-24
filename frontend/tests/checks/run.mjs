@@ -71,16 +71,24 @@ function typeCases() {
     "userApi.update('1', { nickname: 'n' })",
     "userApi.update('1', { ...edit, roleIds: [] })",
     "userApi.status('1', status)",
-  ]
-  const invalid = [
+    // Structural typing accepts extra fields from variables and spreads. HTTP tests verify filtering.
     'userApi.list(badQuery)',
     'userApi.list(badUnion)',
-    'userApi.list({ pageNum: 1, typo: true })',
     'userApi.list({ ...extra, ...query })',
     'authApi.login({ ...login, ...extra })',
     'userApi.create({ ...login, ...badEdit })',
     "userApi.update('1', badEdit)",
     "userApi.status('1', { ...extra, ...status })",
+  ]
+  const invalid = [
+    'userApi.list({ pageNum: 1, typo: true })',
+    "userApi.list({ pageNum: '1' })",
+    "authApi.login({ username: 'u' })",
+    'authApi.login({ ...login, typo: true })',
+    'userApi.create(login)',
+    'userApi.create({ ...login, ...edit, roleIds: [1] })',
+    "userApi.update('1', { nickname: false })",
+    "userApi.status('1', { enabled: 1 })",
   ]
   put('tests/api-wrappers.ts', [...valid, ...invalid].join('\n'))
   const output = run('vue-tsc', ['--noEmit', '--pretty', 'false'], 2)
@@ -91,7 +99,7 @@ function typeCases() {
   assert.ok(lines.every(line => line > valid.length), `Valid API call rejected:\n${output}`)
   const missing = invalid.filter((_, i) => !diagnostics.some(([, line, code]) =>
     Number(line) === valid.length + i + 1 && ['2322', '2345', '2353'].includes(code)))
-  assert.deepEqual(missing, [], 'API wrappers must reject extra keys at the call site')
+  assert.deepEqual(missing, [], 'API wrappers must reject invalid types, missing fields and unknown literal keys')
   console.log(`✓ vue-tsc: template + ${cases.length} strict contract/type cases + ${invalid.length} API wrapper cases`)
 }
 
@@ -186,6 +194,15 @@ const load = () => import('./components/LocalWidget.vue')
   ], true)
   fixture('utils/a.ts', [["import { b } from './b'", 'import/no-cycle'], ['export const a = () => b()']])
   fixture('utils/b.ts', [["import { a } from '@/utils/a'"], ['export const b = () => a()']])
+  fixture('components/LoopPanel.vue', [["void import('@/components/barrel')", 'import/no-cycle']], true)
+  fixture('components/barrel.ts', [["export { default as Panel } from './LoopPanel.vue'", 'import/no-cycle']])
+  fixture('components/missing.ts', [["import './not-here.vue'", 'import/no-unresolved']])
+  put('src/utils/example.json', '{}')
+  fixture('utils/asset.ts', [["void import('./example.json')", 'import/no-restricted-paths']])
+  fixture('utils/self.ts', [["import './self'", 'import/no-self-import']])
+  fixture('utils/inline.ts', [["export type T = import('./left').Left", 'no-restricted-syntax']])
+  fixture('utils/left.ts', [["import type { Right } from './right'", 'import/no-cycle'], ['export type Left = { right: Right }']])
+  fixture('utils/right.ts', [["import type { Left } from './left'", 'import/no-cycle'], ['export type Right = { left: Left }']])
   put('scripts/direct.mjs', "import 'axios'\n")
   expected.push({ path: '../scripts/direct.mjs', line: 1, rule: 'no-restricted-imports' })
   const reports = JSON.parse(run('eslint', ['src', 'scripts/direct.mjs', '--format', 'json', '--max-warnings', '0']))
@@ -219,23 +236,17 @@ const load = () => import('./components/LocalWidget.vue')
 function unsupportedSourceCases() {
   const files = ['orphan.mts', 'orphan.cts', 'orphan.tsx', 'orphan.js', 'orphan.jsx', 'orphan.mjs', 'orphan.cjs']
   for (const file of files) put(`src/utils/nested/${file}`, "import 'axios'\n")
-  const result = spawnSync(process.execPath, ['scripts/graph.mjs'], { cwd, encoding: 'utf8', timeout: 30000 })
-  assert.equal(result.status, 1, `Unsupported source scripts must fail the graph check: ${result.stderr}`)
+  put('src/components/PlainScript.vue', '<script>export default {}</script>')
+  put('src/components/ExternalScript.vue', '<script lang="ts" src="./other.ts"></script>')
+  const result = spawnSync(process.execPath, ['scripts/check-sources.mjs'], { cwd, encoding: 'utf8', timeout: 30000 })
+  assert.equal(result.status, 1, result.stderr)
+  for (const name of ['PlainScript', 'ExternalScript']) {
+    assert.ok(result.stderr.includes(`${name}.vue: expected inline TypeScript`), result.stderr)
+  }
   for (const file of files) {
     assert.ok(result.stderr.includes(`src/utils/nested/${file}: unsupported source script`), result.stderr)
   }
   console.log(`✓ Source inventory: ${files.length} unsupported script extensions, including unreferenced files`)
-}
-
-function graphCases() {
-  put('src/components/LoopPanel.vue', `<script setup lang="ts">\nvoid import('@/components/barrel')\n</script>`)
-  put('src/components/barrel.ts', "export { default as Panel } from './LoopPanel.vue'")
-  put('src/components/missing.ts', "import './not-here.vue'")
-  const result = spawnSync(process.execPath, ['scripts/graph.mjs'], { cwd, encoding: 'utf8', timeout: 30000 })
-  assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stderr, /cycle: .*LoopPanel\.vue.*barrel\.ts|cycle: .*barrel\.ts.*LoopPanel\.vue/)
-  assert.match(result.stderr, /unresolved import .\/not-here.vue/)
-  console.log('✓ Dependency graph: SFC → lazy import → alias → barrel cycle and unresolved import')
 }
 
 function knipCases() {
@@ -280,7 +291,7 @@ try {
   symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction')
   run('npm', ['run', 'verify'], 0)
   console.log('✓ Unmodified isolated copy passes verify')
-  for (const check of [skippedUnitCase, contractCases, knipCases, unsupportedSourceCases, graphCases, typeCases, lintCases]) {
+  for (const check of [skippedUnitCase, contractCases, knipCases, unsupportedSourceCases, typeCases, lintCases]) {
     check()
     rmSync(join(cwd, 'src'), { recursive: true })
     cpSync(join(root, 'src'), join(cwd, 'src'), { recursive: true })

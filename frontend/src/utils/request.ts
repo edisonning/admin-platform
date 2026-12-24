@@ -19,11 +19,9 @@ type ParametersOf<Op> = Op extends { parameters: infer Params } ? {
 type Options<Op> = ParametersOf<Op> & (Op extends { requestBody: infer Body }
   ? { body: Json<Body> } : unknown)
 
-// Infer caller keys before an API wrapper narrows the input to its generated shape.
 // Plain keyof on a union would only inspect keys shared by every branch.
 type InputKeys<T> = T extends unknown ? keyof T : never
 type NoExtraKeys<Shape, Input> = Record<Exclude<InputKeys<Input>, keyof Shape>, never>
-export type ExactInput<Shape, Input extends Shape> = Input & NoExtraKeys<Shape, Input>
 
 // Check keys on variables as well as object literals, including each parameter group.
 type Exact<Shape, Input> = Input & {

@@ -15,7 +15,7 @@
     "api:generate": "node scripts/contract.mjs generate",
     "api:check": "node scripts/contract.mjs check",
     "typecheck": "vue-tsc --noEmit",
-    "lint": "eslint . --max-warnings 0 && node scripts/graph.mjs",
+    "lint": "eslint . --max-warnings 0 && node scripts/check-sources.mjs",
     "knip": "knip",
     "verify": "npm run typecheck && npm run lint && npm run knip && npm run api:check",
     "test:unit": "vitest run",
