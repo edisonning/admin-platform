@@ -167,6 +167,7 @@ export interface components {
              * @description UTF-8 编码 12 至 72 字节
              */
             password: string;
+            /** @description 省略或空数组创建无角色账号；非空仅限 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。 */
             roleIds?: string[];
             username: string;
         };
@@ -280,7 +281,7 @@ export interface components {
         };
         UpdateUserDTO: {
             nickname: string;
-            /** @description 省略时保留原角色，空数组清空角色 */
+            /** @description 省略保留原角色；仅 admin 可提交数组，空数组清空，非空替换，不可移除本人的 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。 */
             roleIds?: string[];
         };
         UserDetailVO: {

@@ -1,5 +1,6 @@
 package com.example.admin;
 
+import com.example.admin.framework.web.filter.TraceIdFilter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,8 +10,10 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -25,12 +28,15 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.*;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -47,11 +53,18 @@ class UserManagementTest extends IntegrationTest {
     @Autowired JsonMapper json;
     @Autowired StringRedisTemplate redis;
     @Autowired PlatformTransactionManager transactions;
+    @MockitoSpyBean(name = "auditExecutor") ThreadPoolTaskExecutor audit;
+    private final ConcurrentLinkedQueue<String> auditSubmissions = new ConcurrentLinkedQueue<>();
     private String admin;
     private String adminId;
 
     @BeforeEach
     void setup() throws Exception {
+        // The audit aspect calls execute synchronously before returning the HTTP response.
+        doAnswer(call -> {
+            auditSubmissions.add(TraceIdFilter.current());
+            return call.callRealMethod();
+        }).when(audit).execute(org.mockito.ArgumentMatchers.any(Runnable.class));
         jdbc.update("""
                 INSERT INTO sys_user(username,nickname,password_hash,created_at,updated_at)
                 SELECT ?, nickname, password_hash, UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM sys_user WHERE username='admin'
@@ -155,12 +168,20 @@ class UserManagementTest extends IntegrationTest {
         request(post(AUTH + "/logout"), token).andExpect(status().isOk());
     }
 
-    @Test
-    void delegatedWriterCannotGrantClearOrManageAdmins() throws Exception {
+    private record Writer(String id, String role) {}
+
+    private Writer delegatedWriter() throws Exception {
         jdbc.update("INSERT INTO sys_role(code,name) VALUES (?, '委托管理')", prefix);
         String role = jdbc.queryForObject("SELECT id FROM sys_role WHERE code=?", String.class, prefix);
         jdbc.update("INSERT INTO sys_role_permission SELECT ?,id FROM sys_permission", role);
-        String writer = create("writer", List.of(role));
+        return new Writer(create("writer", List.of(role)), role);
+    }
+
+    @Test
+    void delegatedWriterCannotGrantClearOrManageAdmins() throws Exception {
+        var delegate = delegatedWriter();
+        String writer = delegate.id();
+        String role = delegate.role();
         String token = login(prefix + "writer");
         request(get(USERS + "/role-options"), token).andExpect(status().isForbidden());
         add(token, "privileged", List.of("1")).andExpect(status().isForbidden());
@@ -175,6 +196,180 @@ class UserManagementTest extends IntegrationTest {
                 .andExpect(jsonPath("$.data.nickname").value("更名"))
                 .andExpect(jsonPath("$.data.roleIds", contains(role)));
         request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "9223372036854775808", "abc"})
+    void invalidPathsCannotReadOrWriteAnotherAccount(String invalid) throws Exception {
+        String target = create("guard", List.of("1"));
+        String token = login(prefix + "guard");
+        String path = USERS + "/" + invalid;
+        request(get(path), admin).andExpect(status().isBadRequest());
+        invalidInput(edit(admin, invalid, "拒绝", List.of()));
+        assertAccount(target, "guard", "测试", List.of("1"), token, true);
+        invalidInput(setEnabled(admin, invalid, false));
+        assertAccount(target, "guard", "测试", List.of("1"), token, true);
+        invalidInput(request(delete(path), admin));
+        assertAccount(target, "guard", "测试", List.of("1"), token, true);
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsInvalidRolesWithoutCreatingOrChangingAccounts() throws Exception {
+        String id = create("target", List.of("1"));
+        String token = login(prefix + "target");
+        for (String roles : List.of("[\"0\"]", "[\"-1\"]", "[\"9223372036854775808\"]", "[9223372036854775808]",
+                "[null]", "[\"\"]", "[\"1\",null]", "[\"1\",\"\"]", "[\"1\",\"bad\"]")) {
+            invalidInput(writeRoles(admin, null, "rejected", roles));
+            assertAbsent("rejected");
+            invalidInput(writeRoles(admin, id, "拒绝", roles));
+            assertAccount(id, "target", "测试", List.of("1"), token, true);
+        }
+        for (String roles : List.of("[\"1\",\"1\"]", "[\"1\",\"01\"]", "[1,\"1\"]", "[1.0,1]", "[1e0,\"01\"]",
+                "[\"9223372036854775807\"]",
+                "[\"1\",\"9223372036854775807\"]")) {
+            rejected(writeRoles(admin, null, "rejected", roles), 400);
+            assertAbsent("rejected");
+            rejected(writeRoles(admin, id, "拒绝", roles), 400);
+            assertAccount(id, "target", "测试", List.of("1"), token, true);
+        }
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsLossyRoleNumbersBeforeEitherWrite() throws Exception {
+        String role = delegatedWriter().role();
+        String writer = login(prefix + "writer");
+        String id = create("target", List.of());
+        String token = login(prefix + "target");
+        for (String roles : List.of("[1.9]", "[" + role + ",1.9]", "[\"1.9\"]", "[19e-1]",
+                "[1.0000000000000000000001]", "[1.9999999999999999999999]", "[1e-9999]", "[1e9999]",
+                "[9223372036854775807.1]", "[9223372036854775808.0]")) {
+            invalidInput(writeRoles(admin, null, "lossy", roles));
+            assertAbsent("lossy");
+            invalidInput(writeRoles(admin, id, "拒绝", roles));
+            assertAccount(id, "target", "测试", List.of(), token, false);
+        }
+        invalidInput(writeRoles(writer, null, "lossy", "[1.9]"));
+        assertAbsent("lossy");
+        invalidInput(writeRoles(writer, id, "拒绝", "[1.9]"));
+        assertAccount(id, "target", "测试", List.of(), token, false);
+        rejected(writeRoles(writer, null, "lossy", "[1.0]"), 403);
+        assertAbsent("lossy");
+        rejected(writeRoles(writer, id, "拒绝", "[1.0]"), 403);
+        assertAccount(id, "target", "测试", List.of(), token, false);
+        request(post(AUTH + "/logout"), writer).andExpect(status().isOk());
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void preservesExactIntegralDecimalAndExponentRoles() throws Exception {
+        String role = delegatedWriter().role();
+        String id = createdId(writeRoles(admin, null, "exact", "[1.0," + role + "e0]"));
+        String token = login(prefix + "exact");
+        assertAccount(id, "exact", "exact", List.of("1", role), token, true);
+        writeRoles(admin, id, "替换", "[10e-1]").andExpect(status().isOk());
+        assertAccount(id, "exact", "替换", List.of("1"), token, true);
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    void distinguishesOmissionClearingReplacementAndCurrentNullCompatibility() throws Exception {
+        String role = delegatedWriter().role();
+        String writer = login(prefix + "writer");
+        String pair = "[\"1\",\"" + role + "\"]";
+        for (String actor : List.of(admin, writer)) {
+            for (String roles : new String[]{null, "[]", "null"}) {
+                String suffix = "plain" + UUID.randomUUID().toString().substring(0, 8);
+                String plain = createdId(writeRoles(actor, null, suffix, roles));
+                String session = login(prefix + suffix);
+                assertAccount(plain, suffix, suffix, List.of(), session, false);
+                request(post(AUTH + "/logout"), session).andExpect(status().isOk());
+            }
+        }
+        rejected(writeRoles(writer, null, "denied", pair), 403);
+        assertAbsent("denied");
+        String id = createdId(writeRoles(admin, null, "target", pair));
+        String token = login(prefix + "target");
+        assertAccount(id, "target", "target", List.of("1", role), token, true);
+        for (String roles : new String[]{null, "null"}) {
+            writeRoles(admin, id, "保留", roles).andExpect(status().isOk());
+            assertAccount(id, "target", "保留", List.of("1", role), token, true);
+        }
+        writeRoles(admin, id, "清空", "[]").andExpect(status().isOk());
+        assertAccount(id, "target", "清空", List.of(), token, false);
+        writeRoles(admin, id, "委托", "[\"" + role + "\"]").andExpect(status().isOk());
+        for (String roles : new String[]{null, "null"}) {
+            writeRoles(writer, id, "保留", roles).andExpect(status().isOk());
+            assertAccount(id, "target", "保留", List.of(role), token, true);
+        }
+        for (String roles : List.of("[]", pair, "[\"" + role + "\"]")) {
+            rejected(writeRoles(writer, id, "越权", roles), 403);
+            assertAccount(id, "target", "保留", List.of(role), token, true);
+        }
+        for (String roles : List.of("[]", "[\"" + role + "\"]")) {
+            rejected(writeRoles(admin, adminId, "降权", roles), 403);
+            assertAccount(adminId, "", "管理员", List.of("1"), admin, true);
+        }
+        for (String roles : List.of(pair, "[1," + role + "]", "[\"01\",\"" + role + "\"]")) {
+            writeRoles(admin, id, "替换", roles).andExpect(status().isOk());
+            assertAccount(id, "target", "替换", List.of("1", role), token, true);
+        }
+        request(post(AUTH + "/logout"), token).andExpect(status().isOk());
+        request(post(AUTH + "/logout"), writer).andExpect(status().isOk());
+    }
+
+    private ResultActions writeRoles(String actor, String id, String name, String rawRoles) throws Exception {
+        var body = json.createObjectNode().put("nickname", name);
+        if (id == null) body.put("username", prefix + name).put("password", PASSWORD);
+        // Keep integer tokens verbatim: do not pass boundary values through a floating point parser.
+        String text = json.writeValueAsString(body);
+        if (rawRoles != null) text = text.substring(0, text.length() - 1) + ",\"roleIds\":" + rawRoles + "}";
+        var builder = id == null ? post(USERS) : put(USERS + "/" + id);
+        return request(builder.contentType(MediaType.APPLICATION_JSON).content(text), actor);
+    }
+
+    private String createdId(ResultActions result) throws Exception {
+        var response = result.andExpect(status().isOk()).andExpect(jsonPath("$.data").isString()).andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).at("/data").asString();
+    }
+
+    private void assertAbsent(String suffix) {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE username=?", Integer.class, prefix + suffix)).isZero();
+    }
+
+    private void assertAccount(String id, String suffix, String nickname, List<String> roles, String token,
+                               boolean hasPermissions) throws Exception {
+        request(get(USERS + "/" + id), admin).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id)).andExpect(jsonPath("$.data.username").value(prefix + suffix))
+                .andExpect(jsonPath("$.data.nickname").value(nickname)).andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.roleIds", equalTo(roles)));
+        var permissions = hasPermissions
+                ? jdbc.queryForList("SELECT code FROM sys_permission ORDER BY code", String.class) : List.of();
+        request(get(AUTH + "/me"), token).andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(id))
+                .andExpect(jsonPath("$.data.permissions", equalTo(permissions)));
+    }
+
+    private String rejectionTrace(ResultActions result, int expected) throws Exception {
+        var response = result.andExpect(status().is(expected)).andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andReturn().getResponse();
+        String trace = json.readTree(response.getContentAsByteArray()).get("traceId").asString();
+        assertThat(response.getHeader("X-Trace-Id")).isEqualTo(trace);
+        return trace;
+    }
+
+    private void invalidInput(ResultActions result) throws Exception {
+        String trace = rejectionTrace(result, 400);
+        assertThat(auditSubmissions).doesNotContain(trace);
+    }
+
+    private void rejected(ResultActions result, int expected) throws Exception {
+        String trace = rejectionTrace(result, expected);
+        // A business rejection must produce its own failure row, including duplicate/unknown role 400s.
+        assertThat(auditSubmissions).containsOnlyOnce(trace);
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(jdbc.queryForList("SELECT succeeded FROM sys_operation_log WHERE trace_id=?", Boolean.class, trace))
+                        .containsExactly(false));
     }
 
     @Test
@@ -348,9 +543,7 @@ class UserManagementTest extends IntegrationTest {
     }
 
     private String create(String suffix, List<String> roles) throws Exception {
-        var response = add(admin, suffix, roles).andExpect(status().isOk()).andExpect(jsonPath("$.data").isString())
-                .andReturn().getResponse();
-        return json.readTree(response.getContentAsByteArray()).at("/data").asString();
+        return createdId(add(admin, suffix, roles));
     }
 
     private ResultActions add(String token, String suffix, List<String> roles) throws Exception {
