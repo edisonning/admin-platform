@@ -4,6 +4,7 @@ import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.example.admin.common.result.PageResult;
 import com.example.admin.common.result.Result;
 import com.example.admin.framework.audit.annotation.OperationLog;
+import com.example.admin.framework.openapi.OpenApiConfig.PositiveId;
 import com.example.admin.framework.web.filter.TraceIdFilter;
 import com.example.admin.modules.system.domain.dto.CreateUserDTO;
 import com.example.admin.modules.system.domain.dto.UpdateUserDTO;
@@ -43,7 +44,7 @@ public class UserController {
     @GetMapping("/{id}")
     @SaCheckPermission("system:user:query")
     @Operation(operationId = "getUser", summary = "查询用户详情")
-    public Result<UserDetailVO> detail(@PathVariable @Positive Long id) {
+    public Result<UserDetailVO> detail(@PositiveId @PathVariable @Positive Long id) {
         return Result.success(users.detail(id), TraceIdFilter.current());
     }
 
@@ -66,7 +67,7 @@ public class UserController {
     @SaCheckPermission("system:user:edit")
     @OperationLog("system:user:edit")
     @Operation(operationId = "updateUser", summary = "修改用户昵称或角色")
-    public Result<Boolean> update(@PathVariable @Positive Long id, @Valid @RequestBody UpdateUserDTO input) {
+    public Result<Boolean> update(@PositiveId @PathVariable @Positive Long id, @Valid @RequestBody UpdateUserDTO input) {
         users.update(id, input);
         return Result.success(true, TraceIdFilter.current());
     }
@@ -75,7 +76,7 @@ public class UserController {
     @SaCheckPermission("system:user:delete")
     @OperationLog("system:user:delete")
     @Operation(operationId = "deleteUser", summary = "逻辑删除用户")
-    public Result<Boolean> delete(@PathVariable @Positive Long id) {
+    public Result<Boolean> delete(@PositiveId @PathVariable @Positive Long id) {
         users.delete(id);
         return Result.success(true, TraceIdFilter.current());
     }
@@ -84,7 +85,7 @@ public class UserController {
     @SaCheckPermission("system:user:status")
     @OperationLog("system:user:status")
     @Operation(operationId = "changeUserStatus", summary = "启用或停用用户")
-    public Result<Boolean> changeStatus(@PathVariable @Positive Long id, @Valid @RequestBody UserStatusDTO input) {
+    public Result<Boolean> changeStatus(@PositiveId @PathVariable @Positive Long id, @Valid @RequestBody UserStatusDTO input) {
         users.changeStatus(id, input.enabled());
         return Result.success(true, TraceIdFilter.current());
     }

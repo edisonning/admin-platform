@@ -100,6 +100,56 @@ it('传递可选分页查询，保留字符串总数', async () => {
   expect((await users).total).toBe('20')
 })
 
+it.each(['1', '42', '9007199254740993', '9223372036854775807'])('用户 %s 从响应到四个实际 URL 始终使用字符串', async (id) => {
+  const base = '/api/v1/system/users'
+  const query = userApi.list({})
+  nextRequest().respond(200, { records: [{ id, username: 'u', nickname: 'n', enabled: true }], total: '1', pageNum: 1, pageSize: 20 })
+  const [record] = (await query).records
+  if (!record) throw new Error('用户丢失')
+  expect(record.id).toBe(id)
+  const detail = userApi.detail(record.id)
+  const get = nextRequest()
+  expect([get.method, get.url]).toEqual(['GET', `${base}/${id}`])
+  const roleIds = ['9007199254740993', '9223372036854775807']
+  get.respond(200, { ...record, roleIds })
+  const data = await detail
+  expect(data.id).toBe(id)
+  expect(data.roleIds).toEqual(roleIds)
+  const update = userApi.update(data.id, data)
+  const put = nextRequest()
+  expect([put.method, put.url]).toEqual(['PUT', `${base}/${id}`])
+  expect(put.body).toBe('{"nickname":"n","roleIds":["9007199254740993","9223372036854775807"]}')
+  put.respond(200, true)
+  await update
+  const disable = userApi.status(data.id, { enabled: false })
+  const patch = nextRequest()
+  expect([patch.method, patch.url, patch.body]).toEqual(['PATCH', `${base}/${id}/status`, '{"enabled":false}'])
+  patch.respond(200, true)
+  await disable
+  const remove = userApi.remove(data.id)
+  const del = nextRequest()
+  expect([del.method, del.url]).toEqual(['DELETE', `${base}/${id}`])
+  del.respond(200, true)
+  await remove
+})
+
+it('新增和编辑保留缺键、空数组、字符串多选与重复项的区别', async () => {
+  for (const selection of [{}, { roleIds: [] }, { roleIds: ['1', '9007199254740993'] }, { roleIds: ['1', '1'] }]) {
+    const input = { nickname: 'n', ...selection }
+    const create = userApi.create({ username: 'u', password: 'fixture-only', ...input })
+    const post = nextRequest()
+    expect(JSON.parse(String(post.body))).toEqual({ username: 'u', password: 'fixture-only', ...input })
+    post.respond(200, '9007199254740993')
+    const id = await create
+    expect(id).toBe('9007199254740993')
+    const update = userApi.update(id, input)
+    const put = nextRequest()
+    expect(JSON.parse(String(put.body))).toEqual(input)
+    put.respond(200, true)
+    await update
+  }
+})
+
 it('查询和修改直接接收含额外字段的变量，只发送各自的契约字段', async () => {
   const raw = { pageNum: 2, enabled: false, nickname: '测试', roleIds: ['1'], typo: true }
   const list = userApi.list(raw)

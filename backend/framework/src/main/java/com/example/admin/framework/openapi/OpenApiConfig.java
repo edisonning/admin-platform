@@ -20,12 +20,17 @@ import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.servers.Server;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.customizers.ParameterCustomizer;
 import org.springdoc.core.utils.SpringDocUtils;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -34,6 +39,24 @@ import java.util.Set;
 
 @Configuration(proxyBeanMethods = false)
 public class OpenApiConfig {
+    public static final String POSITIVE_ID_PATTERN = "^[1-9][0-9]{0,18}$";
+    public static final String POSITIVE_ID_DESCRIPTION = "正整数十进制字符串，最大 9223372036854775807；上限由服务端校验";
+
+    @Target(ElementType.PARAMETER)
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface PositiveId {}
+
+    @Bean
+    ParameterCustomizer positiveIdParameters() {
+        return (parameter, methodParameter) -> {
+            // Springdoc otherwise applies a numeric @Positive bound to a string schema.
+            if (methodParameter.hasParameterAnnotation(PositiveId.class)) {
+                parameter.setSchema(new StringSchema().pattern(POSITIVE_ID_PATTERN).description(POSITIVE_ID_DESCRIPTION));
+            }
+            return parameter;
+        };
+    }
+
     @Bean
     OpenApiCustomizer responseEnvelopes() {
         // The shared records stay free of documentation annotations and dependencies.

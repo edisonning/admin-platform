@@ -6,11 +6,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -40,6 +42,46 @@ class OpenApiContractTest extends IntegrationTest {
                 .andExpect(jsonPath(root + ".get.responses['403']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/system/users/{id}'].get.responses['404']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/probe/write']").doesNotExist());
+    }
+
+    @Test
+    void userPathIdsHaveStringConstraints() throws Exception {
+        var paths = publicDocument().get("paths");
+        for (String method : List.of("get", "put", "delete", "patch")) {
+            String path = "/api/v1/system/users/{id}" + (method.equals("patch") ? "/status" : "");
+            var parameter = paths.get(path).get(method).get("parameters").get(0);
+            assertThat(parameter.get("in").asString()).isEqualTo("path");
+            assertThat(parameter.get("name").asString()).isEqualTo("id");
+            assertPositiveId(parameter.get("schema"));
+        }
+    }
+
+    @Test
+    void userRoleIdsAreUnique() throws Exception {
+        var schemas = publicDocument().at("/components/schemas");
+        for (String dto : List.of("CreateUserDTO", "UpdateUserDTO")) {
+            var roles = schemas.get(dto).at("/properties/roleIds");
+            assertThat(roles.path("uniqueItems").asBoolean(false)).isTrue();
+            assertPositiveId(roles.get("items"));
+            assertThat(roles.get("description").asString()).contains("admin", "省略", "空数组", "重复")
+                    .contains(dto.equals("CreateUserDTO") ? "无角色" : "保留");
+        }
+    }
+
+    private JsonNode publicDocument() throws Exception {
+        var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
+        return JsonMapper.builder().build().readTree(response.getContentAsByteArray());
+    }
+
+    private static void assertPositiveId(JsonNode schema) {
+        assertThat(schema.get("type").asString()).isEqualTo("string");
+        assertThat(schema.has("exclusiveMinimum")).isFalse();
+        assertThat(schema.has("minimum")).isFalse();
+        String pattern = schema.path("pattern").asString("");
+        assertThat(pattern).startsWith("^").endsWith("$");
+        for (String id : List.of("1", "9007199254740993", "9223372036854775807")) assertThat(id).matches(pattern);
+        for (String id : List.of("", "0", "-1", "bad", "12345678901234567890")) assertThat(id).doesNotMatch(pattern);
+        assertThat(schema.get("description").asString()).contains("9223372036854775807");
     }
 
     @Test
