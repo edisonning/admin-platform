@@ -1,6 +1,7 @@
 """Exercise the acceptance runner with disposable processes and report fixtures only."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -101,12 +102,26 @@ class RunnerTest(unittest.TestCase):
     def test_previous_build_cannot_supply_a_report(self):
         reports = self.backend / 'boot/target/surefire-reports'
         reports.mkdir(parents=True)
-        (reports / 'TEST-other.xml').write_text(self.xml)
-        self.rejected('backend', 'Surefire: stale report')
+        report = reports / 'TEST-other.xml'
+        report.write_text(self.xml)
+        os.utime(report, ns=(0, 0))
+        self.rejected('backend', 'Surefire: stale report TEST-other.xml')
 
     def test_missing_architecture_suite_is_rejected(self):
-        self.wrapper.write_text('#!/bin/sh\nmkdir -p boot/target/surefire-reports\n'
-                                f"echo '{self.xml}' > boot/target/surefire-reports/TEST-other.xml\n")
+        # A fast write can inherit a filesystem timestamp older than the runner's start.
+        self.wrapper.write_text(f"""#!/bin/sh
+exec {shlex.quote(sys.executable)} - <<'PY'
+import os, time
+from pathlib import Path
+
+report = Path('boot/target/surefire-reports/TEST-other.xml')
+report.parent.mkdir(parents=True)
+with report.open('x') as output:
+    output.write({self.xml!r})
+now = time.time_ns()
+os.utime(report, ns=(now, now))
+PY
+""")
         self.rejected('backend', 'architecture.ArchitectureTest')
 
     def test_vitest_without_report_is_rejected(self):
