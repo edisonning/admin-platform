@@ -1,6 +1,7 @@
 """Exercise the acceptance runner with disposable processes and report fixtures only."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -108,7 +109,8 @@ class RunnerTest(unittest.TestCase):
 
     def test_missing_architecture_suite_is_rejected(self):
         # A fast write can inherit a filesystem timestamp older than the runner's start.
-        self.wrapper.write_text(f"""#!{sys.executable}
+        self.wrapper.write_text(f"""#!/bin/sh
+exec {shlex.quote(sys.executable)} - <<'PY'
 import os, time
 from pathlib import Path
 
@@ -118,6 +120,7 @@ with report.open('x') as output:
     output.write({self.xml!r})
 now = time.time_ns()
 os.utime(report, ns=(now, now))
+PY
 """)
         self.rejected('backend', 'architecture.ArchitectureTest')
 
