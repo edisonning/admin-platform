@@ -161,14 +161,16 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         CreateUserDTO: {
+            /** @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。 */
             nickname: string;
             /**
              * Format: password
-             * @description UTF-8 编码 12 至 72 字节
+             * @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），JSON 解码后原值按 UTF-8 编码 12 至 72 字节。
              */
             password: string;
             /** @description 省略或空数组创建无角色账号；非空仅限 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。 */
             roleIds?: string[];
+            /** @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 64 个 UTF-16 代码单元。 */
             username: string;
         };
         CurrentUserVO: {
@@ -182,8 +184,12 @@ export interface components {
             status: string;
         };
         LoginDTO: {
-            /** Format: password */
+            /**
+             * Format: password
+             * @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），JSON 解码后原值按 UTF-8 编码最多 72 字节，不适用新增密码的下限。
+             */
             password: string;
+            /** @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 64 个 UTF-16 代码单元。 */
             username: string;
         };
         LoginVO: {
@@ -280,6 +286,7 @@ export interface components {
             name: string;
         };
         UpdateUserDTO: {
+            /** @description 至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。 */
             nickname: string;
             /** @description 省略保留原角色；仅 admin 可提交数组，空数组清空，非空替换，不可移除本人的 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。 */
             roleIds?: string[];

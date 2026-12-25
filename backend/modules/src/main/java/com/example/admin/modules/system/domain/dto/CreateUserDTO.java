@@ -14,10 +14,12 @@ import static com.example.admin.framework.openapi.OpenApiConfig.POSITIVE_ID_DESC
 import static com.example.admin.framework.openapi.OpenApiConfig.POSITIVE_ID_PATTERN;
 
 public record CreateUserDTO(
-        @NotBlank @Size(max = 64) String username,
-        @NotBlank @Size(max = 80) String nickname,
-        @NotBlank @Size(max = 72) @Schema(format = "password", accessMode = Schema.AccessMode.WRITE_ONLY,
-                description = "UTF-8 编码 12 至 72 字节") String password,
+        @NotBlank @Size(min = 1, max = 64)
+        @Schema(description = "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 64 个 UTF-16 代码单元。") String username,
+        @NotBlank @Size(min = 1, max = 80)
+        @Schema(description = "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。") String nickname,
+        @NotBlank @Size(min = 1, max = 72) @Schema(format = "password", accessMode = Schema.AccessMode.WRITE_ONLY,
+                description = "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），JSON 解码后原值按 UTF-8 编码 12 至 72 字节。") String password,
         @JsonDeserialize(contentUsing = RoleIdDeserializer.class)
         @ArraySchema(uniqueItems = true, schema = @Schema(pattern = POSITIVE_ID_PATTERN, description = POSITIVE_ID_DESCRIPTION),
                 arraySchema = @Schema(description = "省略或空数组创建无角色账号；非空仅限 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。"))

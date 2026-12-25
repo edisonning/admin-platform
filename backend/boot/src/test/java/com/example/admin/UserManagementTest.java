@@ -25,6 +25,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -522,6 +524,105 @@ class UserManagementTest extends IntegrationTest {
                     .containsExactlyInAnyOrder(200, 409);
         }
         request(post(AUTH + "/logout"), other).andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsEachMissingNullOrBlankFieldBeforeWritingOrAuthenticating() throws Exception {
+        String id = create("-edit", List.of("1"));
+        String token = login(prefix + "-edit");
+        var existing = jdbc.queryForList("SELECT id FROM sys_user ORDER BY id", Long.class);
+        for (String field : List.of("username", "password", "nickname")) {
+            var body = new HashMap<String, Object>(Map.of("username", prefix + "-create", "password", PASSWORD, "nickname", "新昵称"));
+            body.remove(field);
+            checkInvalidField(field, body, existing, id, token);
+            for (String value : new String[]{null, "", " ", "\t", "\n", "\u3000", " ".repeat(12)}) {
+                body.put(field, value);
+                checkInvalidField(field, body, existing, id, token);
+            }
+        }
+        request(get(USERS).param("username", ""), admin).andExpect(status().isOk());
+    }
+
+    private void checkInvalidField(String field, Map<String, Object> create, List<Long> existing,
+                                   String id, String token) throws Exception {
+        invalidInput(send(post(USERS), admin, create));
+        assertThat(jdbc.queryForList("SELECT id FROM sys_user ORDER BY id", Long.class)).isEqualTo(existing);
+        var body = new HashMap<String, Object>();
+        if (create.containsKey(field)) body.put(field, create.get(field));
+        if (field.equals("nickname")) {
+            body.put("roleIds", List.of());
+            invalidInput(send(put(USERS + "/" + id), admin, body));
+            assertAccount(id, "-edit", "测试", List.of("1"), token, true);
+        } else {
+            if (field.equals("password")) body.put("username", prefix);
+            else body.put("password", PASSWORD);
+            failedLogin(body, 400, admin, adminId);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "汉😀"})
+    void countsDecodedPasswordBytesWithoutTruncation(String stem) throws Exception {
+        String previous = null;
+        String id = null;
+        String name = null;
+        for (int size : List.of(11, 12, 13, 71, 72, 73)) {
+            String value = stem + "a".repeat(size - stem.getBytes(StandardCharsets.UTF_8).length);
+            assertThat(value.getBytes(StandardCharsets.UTF_8).length).isEqualTo(size);
+            String suffix = "-" + size;
+            var result = send(post(USERS), admin, Map.of("username", prefix + suffix, "nickname", "测试", "password", value));
+            if (size == 11 || size == 73) {
+                if (size == 11 || !stem.isEmpty()) rejected(result, 400);
+                else invalidInput(result);
+                assertAbsent(suffix);
+            } else {
+                id = createdId(result);
+                name = prefix + suffix;
+                previous = successfulLogin(name, value, id);
+            }
+            // The 73-byte probe extends the exact accepted 72-byte credential.
+            if (size == 73) failedLogin(Map.of("username", name, "password", value), 400, previous, id);
+            else failedLogin(Map.of("username", prefix, "password", value), 401, admin, adminId);
+        }
+    }
+
+    @Test
+    void preservesEdgeSpacesAndCharacterizesNonBreakingSpaces() throws Exception {
+        for (String value : List.of(" " + UUID.randomUUID() + " ", "\u00a0".repeat(6))) {
+            String name = value.startsWith(" ") ? " " + prefix + " " : "\u00a0";
+            String id = createdId(send(post(USERS), admin, Map.of("username", name, "nickname", "\u00a0", "password", value)));
+            try {
+                String token = successfulLogin(name, value, id);
+                if (!value.strip().equals(value)) failedLogin(Map.of("username", name, "password", value.strip()), 401, token, id);
+                request(get(USERS + "/" + id), admin).andExpect(jsonPath("$.data.username").value(name))
+                        .andExpect(jsonPath("$.data.nickname").value("\u00a0"));
+                for (String nickname : List.of(" 昵称 ", "\u00a0")) {
+                    edit(admin, id, nickname, List.of()).andExpect(status().isOk());
+                    request(get(USERS + "/" + id), admin).andExpect(jsonPath("$.data.nickname").value(nickname));
+                }
+            } finally {
+                jdbc.update("DELETE FROM sys_user WHERE id=?", id);
+            }
+        }
+    }
+
+    private ResultActions loginBody(Map<String, ?> body) throws Exception {
+        return mvc.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body)));
+    }
+
+    private String successfulLogin(String name, String value, String id) throws Exception {
+        var response = loginBody(Map.of("username", name, "password", value)).andExpect(status().isOk()).andReturn().getResponse();
+        String token = "Bearer " + json.readTree(response.getContentAsByteArray()).at("/data/token").asString();
+        request(get(AUTH + "/me"), token).andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(id));
+        return token;
+    }
+
+    private void failedLogin(Map<String, ?> body, int expected, String token, String id) throws Exception {
+        var result = loginBody(body);
+        rejectionTrace(result, expected);
+        result.andExpect(jsonPath("$.data").doesNotExist()).andExpect(header().doesNotExist("Set-Cookie"));
+        if (expected == 401) result.andExpect(jsonPath("$.code").value(40102));
+        request(get(AUTH + "/me"), token).andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(id));
     }
 
     private ResultActions setEnabled(String token, String id, boolean enabled) throws Exception {

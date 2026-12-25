@@ -4,15 +4,16 @@
       "CreateUserDTO" : {
         "properties" : {
           "nickname" : {
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。",
             "maxLength" : 80,
-            "minLength" : 0,
+            "minLength" : 1,
             "type" : "string"
           },
           "password" : {
-            "description" : "UTF-8 编码 12 至 72 字节",
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），JSON 解码后原值按 UTF-8 编码 12 至 72 字节。",
             "format" : "password",
             "maxLength" : 72,
-            "minLength" : 0,
+            "minLength" : 1,
             "type" : "string",
             "writeOnly" : true
           },
@@ -27,8 +28,9 @@
             "uniqueItems" : true
           },
           "username" : {
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 64 个 UTF-16 代码单元。",
             "maxLength" : 64,
-            "minLength" : 0,
+            "minLength" : 1,
             "type" : "string"
           }
         },
@@ -74,6 +76,7 @@
       "LoginDTO" : {
         "properties" : {
           "password" : {
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），JSON 解码后原值按 UTF-8 编码最多 72 字节，不适用新增密码的下限。",
             "format" : "password",
             "maxLength" : 72,
             "minLength" : 1,
@@ -81,6 +84,7 @@
             "writeOnly" : true
           },
           "username" : {
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 64 个 UTF-16 代码单元。",
             "maxLength" : 64,
             "minLength" : 1,
             "type" : "string"
@@ -354,8 +358,9 @@
       "UpdateUserDTO" : {
         "properties" : {
           "nickname" : {
+            "description" : "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。",
             "maxLength" : 80,
-            "minLength" : 0,
+            "minLength" : 1,
             "type" : "string"
           },
           "roleIds" : {

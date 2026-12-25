@@ -68,6 +68,36 @@ class OpenApiContractTest extends IntegrationTest {
         }
     }
 
+    @Test
+    void requiredTextDistinguishesNonBlankFromByteLimits() throws Exception {
+        var schemas = publicDocument().at("/components/schemas");
+        for (String dto : List.of("LoginDTO", "CreateUserDTO", "UpdateUserDTO")) {
+            var schema = schemas.get(dto);
+            var required = schema.get("required").valueStream().map(JsonNode::asString).toList();
+            var fields = switch (dto) {
+                case "LoginDTO" -> List.of("username", "password");
+                case "CreateUserDTO" -> List.of("username", "nickname", "password");
+                default -> List.of("nickname");
+            };
+            assertThat(required).containsExactlyInAnyOrderElementsOf(fields);
+            for (String field : fields) {
+                var property = schema.get("properties").get(field);
+                assertThat(property.path("type").asString()).isEqualTo("string");
+                assertThat(property.path("minLength").asInt(-1)).as(dto + "." + field).isOne();
+                String description = property.path("description").asString("");
+                assertThat(description).as(dto + "." + field).contains("非空白", "Character.isWhitespace");
+                if (field.equals("password")) {
+                    assertThat(property.path("writeOnly").asBoolean(false)).isTrue();
+                    assertThat(property.path("format").asString()).isEqualTo("password");
+                    assertThat(description).contains("原值", "UTF-8", dto.equals("LoginDTO") ? "最多 72 字节" : "12 至 72 字节");
+                } else {
+                    assertThat(description).contains("UTF-16");
+                    assertThat(property.path("maxLength").asInt()).isEqualTo(field.equals("username") ? 64 : 80);
+                }
+            }
+        }
+    }
+
     private JsonNode publicDocument() throws Exception {
         var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
         return JsonMapper.builder().build().readTree(response.getContentAsByteArray());
