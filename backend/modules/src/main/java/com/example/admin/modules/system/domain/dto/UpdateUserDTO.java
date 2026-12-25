@@ -14,7 +14,8 @@ import static com.example.admin.framework.openapi.OpenApiConfig.POSITIVE_ID_DESC
 import static com.example.admin.framework.openapi.OpenApiConfig.POSITIVE_ID_PATTERN;
 
 public record UpdateUserDTO(
-        @NotBlank @Size(max = 80) String nickname,
+        @NotBlank @Size(min = 1, max = 80)
+        @Schema(description = "至少包含一个非空白字符（按 Java Character.isWhitespace 判定），最多 80 个 UTF-16 代码单元。") String nickname,
         @JsonDeserialize(contentUsing = RoleIdDeserializer.class)
         @ArraySchema(uniqueItems = true, schema = @Schema(pattern = POSITIVE_ID_PATTERN, description = POSITIVE_ID_DESCRIPTION),
                 arraySchema = @Schema(description = "省略保留原角色；仅 admin 可提交数组，空数组清空，非空替换，不可移除本人的 admin。角色须存在，按 ID 数值判重，重复或无效则整单拒绝。"))
